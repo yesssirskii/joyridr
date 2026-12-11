@@ -14,10 +14,15 @@ public class RideConfiguration : IEntityTypeConfiguration<Ride>
         {
             t.HasCheckConstraint("ck_rides_times", "ends_at > starts_at");
             t.HasCheckConstraint("ck_rides_price", "price >= 0");
+            t.HasCheckConstraint("ck_rides_destination",
+                "type <> 'Destination' OR (destination_latitude IS NOT NULL AND destination_longitude IS NOT NULL AND distance_km IS NOT NULL AND price_per_km IS NOT NULL)");
         });
 
         b.Property(r => r.Version).IsRowVersion();
         b.Property(r => r.MeetingAddress).HasMaxLength(300);
+        b.Property(r => r.DestinationAddress).HasMaxLength(300);
+        b.Property(r => r.DistanceKm).HasPrecision(7, 1);
+        b.Property(r => r.PricePerKm).HasPrecision(8, 2);
         b.Property(r => r.RiderNote).HasMaxLength(1000);
         b.Property(r => r.DeclineReason).HasMaxLength(500);
         b.Property(r => r.CancellationReason).HasMaxLength(500);
@@ -42,6 +47,11 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         b.Property(p => p.ProviderPaymentId).HasMaxLength(128);
         b.Property(p => p.Currency).HasMaxLength(3).IsFixedLength();
         b.Property(p => p.FailureReason).HasMaxLength(500);
+        b.Property(p => p.ChargeId).HasMaxLength(128);
+        b.Property(p => p.TransferId).HasMaxLength(128);
+        b.Property(p => p.TransferFailureReason).HasMaxLength(500);
+        // The payout job looks for captured payments whose transfer is due.
+        b.HasIndex(p => new { p.TransferDueAt, p.TransferId });
         b.HasOne(p => p.Ride).WithOne(r => r.Payment).HasForeignKey<Payment>(p => p.RideId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(p => p.RideId).IsUnique();
         b.HasIndex(p => p.ProviderPaymentId);

@@ -191,6 +191,7 @@ public class CarService(AppDbContext db, IFileStorage storage, AvailabilityServi
         car.Description = request.Description?.Trim();
         car.LicensePlate = request.LicensePlate?.Trim().ToUpperInvariant();
         car.PricePerHour = request.PricePerHour;
+        car.PricePerKm = request.PricePerKm;
         car.Currency = request.Currency ?? "EUR";
         car.IsActive = request.IsActive;
     }

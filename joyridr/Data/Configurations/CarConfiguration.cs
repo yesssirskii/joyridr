@@ -11,6 +11,7 @@ public class CarConfiguration : IEntityTypeConfiguration<Car>
         b.ToTable(t =>
         {
             t.HasCheckConstraint("ck_cars_price_positive", "price_per_hour > 0");
+            t.HasCheckConstraint("ck_cars_price_per_km_positive", "price_per_km IS NULL OR price_per_km > 0");
             t.HasCheckConstraint("ck_cars_seats", "passenger_seats BETWEEN 1 AND 8");
             t.HasCheckConstraint("ck_cars_horsepower", "horsepower > 0");
         });
@@ -23,6 +24,7 @@ public class CarConfiguration : IEntityTypeConfiguration<Car>
         b.Property(c => c.Currency).HasMaxLength(3).IsFixedLength();
         b.Property(c => c.RejectionReason).HasMaxLength(500);
         b.Property(c => c.ZeroToHundredSeconds).HasPrecision(4, 2);
+        b.Property(c => c.PricePerKm).HasPrecision(8, 2);
         b.Ignore(c => c.IsListed);
 
         b.HasOne(c => c.Driver).WithMany(d => d.Cars).HasForeignKey(c => c.DriverId).OnDelete(DeleteBehavior.Restrict);

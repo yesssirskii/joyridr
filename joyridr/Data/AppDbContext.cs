@@ -38,6 +38,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TimeProvider c
         configurationBuilder.Properties<UserRole>().HaveConversion<string>().HaveMaxLength(32);
         configurationBuilder.Properties<CarCategory>().HaveConversion<string>().HaveMaxLength(32);
         configurationBuilder.Properties<CarStatus>().HaveConversion<string>().HaveMaxLength(32);
+        configurationBuilder.Properties<RideType>().HaveConversion<string>().HaveMaxLength(32);
         configurationBuilder.Properties<Transmission>().HaveConversion<string>().HaveMaxLength(32);
         configurationBuilder.Properties<RideStatus>().HaveConversion<string>().HaveMaxLength(32);
         configurationBuilder.Properties<MeetingPointType>().HaveConversion<string>().HaveMaxLength(32);

@@ -82,14 +82,16 @@ public class ScheduleService(
     }
 
     /// <summary>Start times a car can be booked at on a date in the driver's time zone.</summary>
-    public async Task<SlotsResponse> GetSlotsAsync(Guid carId, DateOnly date, int durationMinutes, CancellationToken ct)
+    public async Task<SlotsResponse> GetSlotsAsync(Guid carId, DateOnly date, int durationMinutes, CancellationToken ct, bool destination = false)
     {
         var car = await cars.LoadCarAsync(carId, ct);
         if (!car.IsListed || !car.Driver.IsAcceptingRides)
             throw ApiException.NotFound("Car");
+        if (destination && car.PricePerKm is null)
+            throw ApiException.Conflict("This car isn't offered for destination rides.", "destination_not_offered");
 
-        var slots = await availability.GetSlotsAsync(car.Driver, date, durationMinutes, ct);
+        var slots = await availability.GetSlotsAsync(car.Driver, date, durationMinutes, ct, destination);
         return new SlotsResponse(car.Id, date, car.Driver.TimeZoneId, durationMinutes,
-            RidePricing.Calculate(car.PricePerHour, durationMinutes), car.Currency, slots);
+            RidePricing.Calculate(car.PricePerHour, durationMinutes), car.Currency, slots, rideOptions.Value.FreeCancellationHours);
     }
 }

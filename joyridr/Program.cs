@@ -35,6 +35,8 @@ builder.Services.Configure<JwtOptions>(config.GetSection(JwtOptions.SectionName)
 builder.Services.Configure<RideOptions>(config.GetSection(RideOptions.SectionName));
 builder.Services.Configure<EmailOptions>(config.GetSection(EmailOptions.SectionName));
 builder.Services.Configure<StripeOptions>(config.GetSection(StripeOptions.SectionName));
+builder.Services.Configure<PayoutOptions>(config.GetSection(PayoutOptions.SectionName));
+builder.Services.Configure<AppleMapsOptions>(config.GetSection(AppleMapsOptions.SectionName));
 var jwt = config.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwt.SigningKey) || jwt.SigningKey.Length < 32)
     throw new InvalidOperationException("Jwt:SigningKey must be set and at least 32 characters long.");
@@ -133,6 +135,12 @@ else
     builder.Services.AddSingleton<IPaymentProvider, StripePaymentProvider>();
 }
 builder.Services.AddSingleton<IPushSender, LoggingPushSender>();
+builder.Services.AddMemoryCache();
+// Real driving routes (destination ride prices) once an Apple Maps key is set; otherwise a straight-line estimate.
+if (config.GetSection(AppleMapsOptions.SectionName).Get<AppleMapsOptions>() is { IsConfigured: true })
+    builder.Services.AddHttpClient<IRouteService, AppleMapsRouteService>(http => http.Timeout = TimeSpan.FromSeconds(10));
+else
+    builder.Services.AddSingleton<IRouteService, FakeRouteService>();
 // Real emails once a Resend key is set; otherwise they're written to the log.
 if (string.IsNullOrWhiteSpace(config[$"{EmailOptions.SectionName}:ResendApiKey"]))
     builder.Services.AddSingleton<IEmailSender, LoggingEmailSender>();
@@ -148,6 +156,7 @@ builder.Services.AddScoped<CarService>();
 builder.Services.AddScoped<AvailabilityService>();
 builder.Services.AddScoped<ScheduleService>();
 builder.Services.AddScoped<RideService>();
+builder.Services.AddScoped<PayoutService>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<AdminService>();
 builder.Services.AddScoped<ChatService>();

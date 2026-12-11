@@ -26,23 +26,30 @@ A user picks rider or driver when signing up. Admins are set up by the team.
 
 ## Drivers and cars
 
-- **Cars**: make, model, year, colour, category, transmission, horsepower, 0–100, top speed, seats, description, licence plate, photos, and a price per hour (€).
+- **Cars**: make, model, year, colour, category, transmission, horsepower, 0–100, top speed, seats, description, licence plate, photos, a price per hour (€, for joyrides) and an optional price per km (€, for destination rides only; without it the car isn't offered for destination rides).
 - A new car is **pending** until an admin approves it; only approved, listed cars appear to riders. The driver is notified of approval or rejection.
 - **Schedule**: a weekly schedule of working hours, plus one-off time off. Times are in the driver's time zone (default Europe/Zagreb).
 - **Base location and service radius** (10/25/50/100 km): where the driver starts from, and how far they will drive to pick a rider up.
 - **Accepting rides**: a driver can pause new bookings.
+- **Payouts** (Profile › Payouts): the driver sets up a Stripe payout account once (identity and bank details on Stripe's own pages). See *Payouts* below.
 
 ## Finding and booking a ride
 
 1. **Explore** shows cars near the rider, nearest first, with a green dot when the driver still has a free slot today and "Available tomorrow 10:00"-style hints otherwise. Exact driver addresses are never shown here.
 2. The rider opens a car, sees its details and the driver, and taps to book.
-3. **New ride**: pick a day, a duration (30 min – 4 h) and a free start time. Times come from the driver's schedule minus time off and other rides, on a 30-minute grid, at least 2 hours ahead and at most 60 days ahead.
+3. **New ride**: at the top the rider picks the **ride type** (only shown when the car has a price per km):
+   - **Joyride** — time in the car. Pick a day, a duration (30 min – 4 h) and a free start time.
+   - **Destination ride** — a trip from a pickup point to a destination. The rider pins the destination on a map (and the pickup, if the driver should come to them). The backend works out the driving distance with Apple Maps; the price is **price per km × distance**, and the ride's length is the driving time rounded up to 30 minutes (max 8 h, 400 km). The rider sees the distance, driving time and full price, then picks a day and a free start time that fits that length.
+
+   Free times come from the driver's schedule minus time off and other rides, on a 30-minute grid, at least 2 hours ahead and at most 60 days ahead.
 4. **Meeting point**:
-   - *Pick me up* — the driver comes to the rider's current location, which must be inside the driver's service radius.
+   - *Pick me up* — the driver comes to a spot the rider pins on the map (or their current location if they don't pin one). It must be inside the driver's service radius, which the map shows.
    - *I'll come to the driver* — the driver's base address is revealed once the ride is confirmed.
-   - *Agreed location* — an address typed by the rider, which either side can change later.
-5. The price (price per hour × duration) is shown on the request button. The rider pays with card or Apple Pay; the money is **held, not taken**.
-6. The ride is now **requested** and the driver is notified.
+   - *Agreed location* (joyrides only) — a spot the rider may pin on the map, which either side can change later.
+
+   For destination rides the pickup is fixed once booked.
+5. The full price is shown before requesting, together with the **cancellation rule**: "Free cancellation until <time> (12 h before). After that there's no refund." The rider pays with card or Apple Pay; the money is **held, not taken**.
+6. The ride is now **requested** and the driver is notified (with the destination and distance for destination rides).
 
 ## Ride lifecycle
 
@@ -63,9 +70,17 @@ A user picks rider or driver when signing up. Admins are set up by the team.
 ## Cancellation and refunds
 
 - Rider cancels a **requested** ride: the hold is released, nothing is charged.
-- Rider cancels a **confirmed** ride at least 24 hours before the start: full refund. Later: no refund (the driver kept that time free).
+- Rider cancels a **confirmed** ride at least **12 hours** before the start: full refund. Later: no refund (the driver kept that time free), and the money is split between the driver and JOYRIDR as for a completed ride.
 - Driver cancels: always a full refund.
-- The app shows the consequence before the rider confirms a cancellation.
+- The rule is shown before the rider requests a ride, on the ride's payment section, and again before the rider confirms a cancellation.
+
+## Payouts
+
+- JOYRIDR keeps a **15% commission** of every charged ride. Stripe's card fee comes out of JOYRIDR's part. The driver gets the rest.
+- The driver's share is sent to their Stripe payout account **15 minutes after the ride is completed**. For a late rider cancellation (no refund), it's sent when the ride would have ended. Stripe then pays it to the driver's bank on its normal schedule.
+- Refunded rides have no payout.
+- If the driver hasn't finished payout setup yet, the payout waits and the driver is reminded; it's sent once setup is done.
+- Drivers see each ride's price, JOYRIDR fee, their share and the payout status in the ride details, and a list of payouts with totals in Profile › Payouts (with a link to their Stripe dashboard).
 
 ## After the ride
 
@@ -90,6 +105,8 @@ In-app notifications (bell icon, with an unread badge) are created for:
 | Meeting point changed | The other side |
 | New review | The person reviewed |
 | Car approved / rejected | Driver |
+| Payout sent | Driver |
+| Payout waiting for setup | Driver |
 
 Tapping a notification about a ride opens that ride.
 

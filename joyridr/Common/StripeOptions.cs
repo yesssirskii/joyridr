@@ -17,6 +17,9 @@ public class StripeOptions
     /// <summary>Signing secret of the webhook endpoint (whsec_…). Without it, webhooks are rejected.</summary>
     public string? WebhookSecret { get; set; }
 
+    /// <summary>Signing secret of the Connect webhook endpoint (drivers' payout accounts). Separate from <see cref="WebhookSecret"/>.</summary>
+    public string? ConnectWebhookSecret { get; set; }
+
     /// <summary>Apple Pay merchant ID registered in the Apple Developer account and in Stripe.</summary>
     public string ApplePayMerchantId { get; set; } = "merchant.org.joyridr";
 

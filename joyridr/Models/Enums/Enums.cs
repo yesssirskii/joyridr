@@ -46,6 +46,15 @@ public enum RideStatus
     Expired
 }
 
+/// <summary>What kind of ride the rider booked.</summary>
+public enum RideType
+{
+    /// <summary>Time in the car: price per hour × duration.</summary>
+    Joyride,
+    /// <summary>A trip from a pickup to a destination: price per km × driving distance.</summary>
+    Destination
+}
+
 public enum MeetingPointType
 {
     /// <summary>Driver picks the rider up at the rider's location.</summary>
@@ -108,5 +117,9 @@ public enum NotificationType
     MeetingPointUpdated,
     CarApproved,
     CarRejected,
-    NewReview
+    NewReview,
+    /// <summary>The driver's share of a ride was sent to their Stripe account.</summary>
+    PayoutSent,
+    /// <summary>A payout is waiting because the driver hasn't finished setting up payouts.</summary>
+    PayoutSetupNeeded
 }

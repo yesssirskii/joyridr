@@ -1,6 +1,6 @@
 namespace Joyridr.Services;
 
-/// <summary>Runs <see cref="RideService.ExpireStaleAsync"/> once a minute.</summary>
+/// <summary>Runs <see cref="RideService.ExpireStaleAsync"/> and <see cref="PayoutService.ProcessDueTransfersAsync"/> once a minute.</summary>
 public class RideExpiryWorker(IServiceScopeFactory scopeFactory, ILogger<RideExpiryWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -18,6 +18,18 @@ public class RideExpiryWorker(IServiceScopeFactory scopeFactory, ILogger<RideExp
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogError(ex, "Ride expiry run failed");
+            }
+
+            try
+            {
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var paid = await scope.ServiceProvider.GetRequiredService<PayoutService>().ProcessDueTransfersAsync(stoppingToken);
+                if (paid > 0)
+                    logger.LogInformation("Sent {Count} driver payout(s)", paid);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Driver payout run failed");
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }

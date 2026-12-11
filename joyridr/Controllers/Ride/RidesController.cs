@@ -19,6 +19,14 @@ public class RidesController(RideService rides) : ApiControllerBase
         return CreatedAtAction(nameof(Get), new { rideId = ride.Id }, ride);
     }
 
+    /// <summary>
+    /// Price of a destination ride before booking: driving distance × the car's price per km, and how long
+    /// the ride blocks the driver (pass that to the slots endpoint with type=destination).
+    /// </summary>
+    [HttpPost("quote")]
+    [Authorize(Policy = Policies.Rider)]
+    public Task<RideQuoteDto> Quote(RideQuoteRequest request, CancellationToken ct) => rides.QuoteAsync(CurrentUserId, request, ct);
+
     /// <summary>The current user's rides: as rider for JoyRiders, as driver for JoyDrivers.</summary>
     [HttpGet]
     public Task<PagedResult<RideDto>> List(CancellationToken ct, RideListView view = RideListView.Upcoming, int page = 1, int pageSize = 20) =>
@@ -52,7 +60,10 @@ public class RidesController(RideService rides) : ApiControllerBase
     public Task<RideDto> Decline(Guid rideId, ReasonRequest request, CancellationToken ct) =>
         rides.DeclineAsync(CurrentUserId, rideId, request.Reason, ct);
 
-    /// <summary>Rider: full refund if cancelled 24h+ before a confirmed ride, otherwise no refund. Driver: rider always gets a full refund.</summary>
+    /// <summary>
+    /// Rider: full refund if a confirmed ride is cancelled at least Rides:FreeCancellationHours (12h) before the start,
+    /// otherwise no refund (the driver is paid their share). Driver: the rider always gets a full refund.
+    /// </summary>
     [HttpPost("{rideId:guid}/cancel")]
     public Task<RideDto> Cancel(Guid rideId, ReasonRequest request, CancellationToken ct) =>
         rides.CancelAsync(CurrentUserId, rideId, request.Reason, ct);

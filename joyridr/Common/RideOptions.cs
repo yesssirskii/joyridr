@@ -28,7 +28,13 @@ public class RideOptions
     public int PaymentWindowMinutes { get; set; } = 15;
 
     /// <summary>A rider who cancels a confirmed ride at least this many hours before the start gets a full refund.</summary>
-    public int FreeCancellationHours { get; set; } = 24;
+    public int FreeCancellationHours { get; set; } = 12;
+
+    /// <summary>Longest destination ride (driving distance, km) that can be booked.</summary>
+    public int MaxDestinationKm { get; set; } = 400;
+
+    /// <summary>Longest destination ride (travel time rounded up to <see cref="StepMinutes"/>) that can be booked.</summary>
+    public int MaxDestinationDurationMinutes { get; set; } = 480;
 
     /// <summary>
     /// A started ride that the driver never marks complete is completed automatically this long after

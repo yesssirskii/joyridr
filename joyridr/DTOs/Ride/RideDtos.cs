@@ -13,7 +13,38 @@ public record CreateRideRequest(
     [Range(-90, 90)] double? MeetingLatitude,
     [Range(-180, 180)] double? MeetingLongitude,
     [MaxLength(300)] string? MeetingAddress,
-    [MaxLength(1000)] string? Note);
+    [MaxLength(1000)] string? Note,
+    // Destination rides: durationMinutes is ignored (the route decides it) and only
+    // driverComesToRider / riderComesToDriver are allowed as the pickup.
+    RideType Type = RideType.Joyride,
+    [Range(-90, 90)] double? DestinationLatitude = null,
+    [Range(-180, 180)] double? DestinationLongitude = null,
+    [MaxLength(300)] string? DestinationAddress = null);
+
+/// <summary>
+/// Price check for a destination ride before booking. The pickup is the rider's pin for driverComesToRider,
+/// or the driver's base for riderComesToDriver.
+/// </summary>
+public record RideQuoteRequest(
+    Guid CarId,
+    MeetingPointType MeetingPointType,
+    [Range(-90, 90)] double? PickupLatitude,
+    [Range(-180, 180)] double? PickupLongitude,
+    [Range(-90, 90)] double DestinationLatitude,
+    [Range(-180, 180)] double DestinationLongitude);
+
+/// <summary>
+/// What a destination ride will cost. <see cref="DurationMinutes"/> is how long it blocks the driver
+/// (the travel time rounded up to the slot grid): pass it to the slots endpoint.
+/// </summary>
+public record RideQuoteDto(
+    decimal DistanceKm,
+    int TravelMinutes,
+    int DurationMinutes,
+    decimal PricePerKm,
+    decimal Price,
+    string Currency,
+    int FreeCancellationHours);
 
 public record UpdateMeetingPointRequest(
     [Range(-90, 90)] double Latitude,
@@ -40,6 +71,42 @@ public enum RideListView
 }
 
 public record MeetingPointDto(MeetingPointType Type, double? Latitude, double? Longitude, string? Address);
+
+public record DestinationDto(double Latitude, double Longitude, string? Address);
+
+/// <summary>Where the driver's share of a ride stands.</summary>
+public enum PayoutStatus
+{
+    /// <summary>The ride isn't finished yet (or not paid yet).</summary>
+    NotDue,
+    /// <summary>Will be sent at <see cref="EarningsDto.DueAt"/>.</summary>
+    Scheduled,
+    /// <summary>Due, but the driver has to finish setting up payouts first.</summary>
+    WaitingForSetup,
+    Sent,
+    /// <summary>Nothing to pay: the ride was refunded, declined or expired.</summary>
+    None
+}
+
+/// <summary>Driver only: how the ride price is split.</summary>
+public record EarningsDto(decimal Price, decimal PlatformFee, decimal DriverAmount, string Currency, PayoutStatus PayoutStatus, DateTimeOffset? DueAt, DateTimeOffset? SentAt)
+{
+    public static EarningsDto? From(Ride r)
+    {
+        if (r.Payment is not { } p)
+            return null;
+        var status = p switch
+        {
+            { TransferId: not null } => PayoutStatus.Sent,
+            { Status: PaymentStatus.Voided or PaymentStatus.Failed or PaymentStatus.Refunded } => PayoutStatus.None,
+            { TransferDueAt: null } when Ride.FinishedStatuses.Contains(r.Status) => PayoutStatus.None,
+            { TransferDueAt: null } => PayoutStatus.NotDue,
+            _ when r.Driver.DriverProfile is { PayoutsEnabled: false } => PayoutStatus.WaitingForSetup,
+            _ => PayoutStatus.Scheduled,
+        };
+        return new EarningsDto(p.Amount, p.PlatformFeeAmount, p.DriverAmount, p.Currency, status, p.TransferDueAt, p.TransferredAt);
+    }
+}
 
 /// <summary>The other person on the ride. Phone number is only shared once the ride is confirmed.</summary>
 public record RideParticipantDto(Guid Id, string DisplayName, string? AvatarUrl, double RatingAverage, int RatingCount, string? PhoneNumber);
@@ -69,6 +136,7 @@ public record ReviewDto(Guid Id, int Rating, string? Comment, string AuthorName,
 public record RideDto(
     Guid Id,
     RideStatus Status,
+    RideType Type,
     DateTimeOffset StartsAt,
     DateTimeOffset EndsAt,
     int DurationMinutes,
@@ -76,9 +144,14 @@ public record RideDto(
     RideParticipantDto Rider,
     RideParticipantDto Driver,
     MeetingPointDto MeetingPoint,
+    DestinationDto? Destination,
+    decimal? DistanceKm,
+    decimal? PricePerKm,
     string? RiderNote,
     decimal Price,
     string Currency,
+    // The rider gets a full refund when cancelling before this.
+    DateTimeOffset FreeCancellationUntil,
     DateTimeOffset? RespondBy,
     DateTimeOffset CreatedAt,
     DateTimeOffset? ConfirmedAt,
@@ -90,14 +163,16 @@ public record RideDto(
     DateTimeOffset? StartedAt,
     DateTimeOffset? CompletedAt,
     PaymentDto? Payment,
+    // Only for the ride's driver.
+    EarningsDto? Earnings,
     bool CanReview)
 {
     /// <summary>Needs Rider.RiderProfile, Driver.DriverProfile, Car.Photos, Payment and Reviews loaded.</summary>
-    public static RideDto From(Ride r, Guid viewerId, string? clientSecret = null)
+    public static RideDto From(Ride r, Guid viewerId, int freeCancellationHours, string? clientSecret = null)
     {
         var sharePhone = r.Status is RideStatus.Confirmed or RideStatus.InProgress;
         return new RideDto(
-            r.Id, r.Status, r.StartsAt, r.EndsAt, r.DurationMinutes,
+            r.Id, r.Status, r.Type, r.StartsAt, r.EndsAt, r.DurationMinutes,
             CarSummaryDto.From(r.Car),
             new RideParticipantDto(r.Rider.Id, UserNames.Display(r.Rider), r.Rider.AvatarUrl,
                 r.Rider.RiderProfile?.RatingAverage ?? 0, r.Rider.RiderProfile?.RatingCount ?? 0,
@@ -106,10 +181,13 @@ public record RideDto(
                 r.Driver.DriverProfile?.RatingAverage ?? 0, r.Driver.DriverProfile?.RatingCount ?? 0,
                 sharePhone ? r.Driver.PhoneNumber : null),
             new MeetingPointDto(r.MeetingPointType, r.MeetingLatitude, r.MeetingLongitude, r.MeetingAddress),
-            r.RiderNote, r.Price, r.Currency, r.RespondBy, r.CreatedAt, r.ConfirmedAt, r.DeclinedAt, r.DeclineReason,
+            r.DestinationLatitude is { } lat && r.DestinationLongitude is { } lng ? new DestinationDto(lat, lng, r.DestinationAddress) : null,
+            r.DistanceKm, r.PricePerKm,
+            r.RiderNote, r.Price, r.Currency, r.StartsAt.AddHours(-freeCancellationHours), r.RespondBy, r.CreatedAt, r.ConfirmedAt, r.DeclinedAt, r.DeclineReason,
             r.CancelledAt, r.CancelledById is null ? null : r.CancelledById == viewerId, r.CancellationReason,
             r.StartedAt, r.CompletedAt,
             r.Payment is null ? null : new PaymentDto(r.Payment.Status, r.Payment.Amount, r.Payment.RefundedAmount, r.Payment.Currency, clientSecret),
+            r.DriverId == viewerId ? EarningsDto.From(r) : null,
             CanReview: r.Status == RideStatus.Completed && r.Reviews.All(rev => rev.AuthorId != viewerId));
     }
 }

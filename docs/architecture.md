@@ -14,17 +14,20 @@ flowchart LR
         DB[("PostgreSQL")]
         Vol[["Volume<br/>/app/wwwroot/uploads"]]
     end
-    Stripe["Stripe<br/>PaymentIntents"]
+    Stripe["Stripe<br/>PaymentIntents · Connect"]
     Resend["Resend<br/>email"]
     AppleMaps["Apple Maps<br/>(on device)"]
+    MapsAPI["Apple Maps Server API"]
 
     App -- "HTTPS JSON + JWT" --> API
     App -- "PaymentSheet / Apple Pay" --> Stripe
-    App -- "reverse geocoding" --> AppleMaps
+    App -- "map picker, search, route drawing" --> AppleMaps
+    App -- "payout setup (web session)" --> Stripe
     API --> DB
     API --> Vol
-    API -- "authorize / capture / refund" --> Stripe
-    Stripe -- "webhooks" --> API
+    API -- "authorize / capture / refund / transfers" --> Stripe
+    Stripe -- "webhooks (payments, Connect)" --> API
+    API -- "driving distance and time" --> MapsAPI
     API -- "password-reset codes" --> Resend
 ```
 
@@ -40,8 +43,8 @@ flowchart LR
 flowchart TB
     C["Controllers<br/>routes, auth policies, status codes"] --> S["Services<br/>business rules"]
     S --> D["AppDbContext<br/>EF Core, snake_case"]
-    S --> I["Interfaces<br/>IPaymentProvider · IPushSender · IEmailSender · IFileStorage"]
-    I --> Impl["Stripe / Fake · Logging · Resend / Logging · LocalFileStorage"]
+    S --> I["Interfaces<br/>IPaymentProvider · IRouteService · IPushSender · IEmailSender · IFileStorage"]
+    I --> Impl["Stripe / Fake · AppleMaps / Fake · Logging · Resend / Logging · LocalFileStorage"]
     D --> PG[("Postgres")]
     W["Hosted services<br/>RideExpiryWorker · EmailDispatcher"] --> S
 ```
@@ -81,9 +84,16 @@ sequenceDiagram
     D->>API: POST /rides/{id}/confirm
     API->>S: capture
     API->>DB: Confirmed + notification for rider
+    D->>API: POST /rides/{id}/start, then complete
+    API->>DB: Completed, Payment.TransferDueAt = now + 15 min
+    Note over API: RideExpiryWorker (every minute)
+    API->>S: Transfer 85% to the driver's Connect account
+    API->>DB: TransferId + PayoutSent notification
 ```
 
-Background work runs in `RideExpiryWorker` once a minute: unpaid bookings expire, unanswered requests expire (hold released), drivers get reminders, overdue rides are closed or auto-completed.
+Destination rides add one step before booking: `POST /api/rides/quote` (and again inside `POST /api/rides`) asks the Apple Maps Server API for the driving route, and the price and length come from it. The app only draws the route.
+
+Background work runs in `RideExpiryWorker` once a minute: unpaid bookings expire, unanswered requests expire (hold released), drivers get reminders, overdue rides are closed or auto-completed, due driver payouts are transferred and drivers without payout setup are reminded.
 
 ### Notifications
 
@@ -124,4 +134,5 @@ flowchart LR
 | Database | Homebrew Postgres | Railway Postgres (private network) |
 | Secrets | `dotnet user-secrets` (`joyridr-api`) | Railway variables |
 | iOS | "JOYRIDR Local" scheme | "JOYRIDR Dev" scheme, TestFlight |
-| Payments / email | Fake unless keys set | Stripe test mode, Resend |
+| Payments / email | Fake unless keys set | Stripe test mode (+ Connect), Resend |
+| Routing | Fake (straight line) unless an Apple Maps key is set | Apple Maps Server API once `AppleMaps__*` is set |

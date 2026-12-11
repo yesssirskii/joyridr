@@ -1,5 +1,6 @@
 using Joyridr.Common;
 using Joyridr.DTOs;
+using Joyridr.Models.Enums;
 using Joyridr.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -49,8 +50,12 @@ public class ScheduleController(ScheduleService schedule) : ApiControllerBase
         return NoContent();
     }
 
-    /// <summary>Start times a car can be booked at on a given date (date is in the driver's time zone).</summary>
+    /// <summary>
+    /// Start times a car can be booked at on a given date (date is in the driver's time zone).
+    /// For a destination ride pass type=destination and the durationMinutes from the quote; its price is the quote's, not this one.
+    /// </summary>
     [HttpGet("cars/{carId:guid}/slots")]
-    public Task<SlotsResponse> GetSlots(Guid carId, [FromQuery] DateOnly date, [FromQuery] int durationMinutes, CancellationToken ct) =>
-        schedule.GetSlotsAsync(carId, date, durationMinutes, ct);
+    public Task<SlotsResponse> GetSlots(Guid carId, [FromQuery] DateOnly date, [FromQuery] int durationMinutes, CancellationToken ct,
+        [FromQuery] RideType type = RideType.Joyride) =>
+        schedule.GetSlotsAsync(carId, date, durationMinutes, ct, type == RideType.Destination);
 }
