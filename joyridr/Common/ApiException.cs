@@ -16,4 +16,5 @@ public class ApiException(int statusCode, string message, string? code = null) :
     public static ApiException Forbidden(string message = "You are not allowed to do this.") => new(StatusCodes.Status403Forbidden, message, "forbidden");
     public static ApiException NotFound(string what) => new(StatusCodes.Status404NotFound, $"{what} was not found.", "not_found");
     public static ApiException Conflict(string message, string? code = null) => new(StatusCodes.Status409Conflict, message, code);
+    public static ApiException ServiceUnavailable(string message, string? code = null) => new(StatusCodes.Status503ServiceUnavailable, message, code);
 }

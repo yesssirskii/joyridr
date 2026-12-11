@@ -11,9 +11,10 @@ public class AvailabilityService(AppDbContext db, IOptions<RideOptions> rideOpti
 {
     private readonly RideOptions _options = rideOptions.Value;
 
-    public async Task<List<TimeSlot>> GetSlotsAsync(JoyDriverProfile driver, DateOnly date, int durationMinutes, CancellationToken ct)
+    /// <summary>Free start times on a date. Destination rides may block the driver longer than a joyride (the route decides how long).</summary>
+    public async Task<List<TimeSlot>> GetSlotsAsync(JoyDriverProfile driver, DateOnly date, int durationMinutes, CancellationToken ct, bool destination = false)
     {
-        ValidateDuration(durationMinutes);
+        ValidateDuration(durationMinutes, destination);
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(driver.TimeZoneId);
         var (dayStart, dayEnd) = ScheduleCalculator.DayBoundsUtc(date, timeZone);
 
@@ -73,9 +74,9 @@ public class AvailabilityService(AppDbContext db, IOptions<RideOptions> rideOpti
     }
 
     /// <summary>Throws a 409 unless the driver can take a ride at exactly this time.</summary>
-    public async Task EnsureBookableAsync(JoyDriverProfile driver, DateTimeOffset startsAt, int durationMinutes, CancellationToken ct)
+    public async Task EnsureBookableAsync(JoyDriverProfile driver, DateTimeOffset startsAt, int durationMinutes, CancellationToken ct, bool destination = false)
     {
-        ValidateDuration(durationMinutes);
+        ValidateDuration(durationMinutes, destination);
         var now = clock.GetUtcNow();
         var slot = new TimeSlot(startsAt, startsAt.AddMinutes(durationMinutes));
 
@@ -99,11 +100,12 @@ public class AvailabilityService(AppDbContext db, IOptions<RideOptions> rideOpti
             throw ApiException.Conflict("That time slot is already taken.", "slot_unavailable");
     }
 
-    private void ValidateDuration(int durationMinutes)
+    private void ValidateDuration(int durationMinutes, bool destination)
     {
-        if (durationMinutes < _options.MinDurationMinutes || durationMinutes > _options.MaxDurationMinutes || durationMinutes % _options.StepMinutes != 0)
+        var max = destination ? _options.MaxDestinationDurationMinutes : _options.MaxDurationMinutes;
+        if (durationMinutes < _options.MinDurationMinutes || durationMinutes > max || durationMinutes % _options.StepMinutes != 0)
             throw ApiException.BadRequest(
-                $"Duration must be between {_options.MinDurationMinutes} and {_options.MaxDurationMinutes} minutes, in steps of {_options.StepMinutes}.",
+                $"Duration must be between {_options.MinDurationMinutes} and {max} minutes, in steps of {_options.StepMinutes}.",
                 "invalid_duration");
     }
 

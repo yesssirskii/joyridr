@@ -27,4 +27,17 @@ public class Payment
     public DateTimeOffset? AuthorizedAt { get; set; }
     public DateTimeOffset? CapturedAt { get; set; }
     public DateTimeOffset? RefundedAt { get; set; }
+
+    /// <summary>The Stripe charge created by the capture; payouts to the driver are funded from it.</summary>
+    public string? ChargeId { get; set; }
+
+    /// <summary>JOYRIDR's commission and the driver's share of <see cref="Amount"/>, fixed at booking.</summary>
+    public decimal PlatformFeeAmount { get; set; }
+    public decimal DriverAmount { get; set; }
+
+    /// <summary>When the driver's share should be sent. Set when the ride completes (or is cancelled late by the rider).</summary>
+    public DateTimeOffset? TransferDueAt { get; set; }
+    public string? TransferId { get; set; }
+    public DateTimeOffset? TransferredAt { get; set; }
+    public string? TransferFailureReason { get; set; }
 }

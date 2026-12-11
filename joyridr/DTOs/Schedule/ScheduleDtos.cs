@@ -19,4 +19,4 @@ public record TimeOffDto(Guid Id, DateTimeOffset StartsAt, DateTimeOffset EndsAt
 
 public record CreateTimeOffRequest(DateTimeOffset StartsAt, DateTimeOffset EndsAt, [MaxLength(200)] string? Reason);
 
-public record SlotsResponse(Guid CarId, DateOnly Date, string TimeZoneId, int DurationMinutes, decimal Price, string Currency, IReadOnlyList<TimeSlot> Slots);
+public record SlotsResponse(Guid CarId, DateOnly Date, string TimeZoneId, int DurationMinutes, decimal Price, string Currency, IReadOnlyList<TimeSlot> Slots, int FreeCancellationHours);

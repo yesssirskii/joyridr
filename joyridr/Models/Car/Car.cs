@@ -27,6 +27,9 @@ public class Car
     public string? LicensePlate { get; set; }
 
     public decimal PricePerHour { get; set; }
+
+    /// <summary>Price per km for destination rides. Null means the car isn't offered for destination rides.</summary>
+    public decimal? PricePerKm { get; set; }
     public string Currency { get; set; } = "EUR";
 
     public CarStatus Status { get; set; } = CarStatus.PendingReview;

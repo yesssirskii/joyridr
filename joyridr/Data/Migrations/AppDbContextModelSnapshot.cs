@@ -100,6 +100,11 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("numeric(10,2)")
                         .HasColumnName("price_per_hour");
 
+                    b.Property<decimal?>("PricePerKm")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("price_per_km");
+
                     b.Property<string>("RejectionReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -146,6 +151,8 @@ namespace Joyridr.Data.Migrations
                     b.ToTable("cars", null, t =>
                         {
                             t.HasCheckConstraint("ck_cars_horsepower", "horsepower > 0");
+
+                            t.HasCheckConstraint("ck_cars_price_per_km_positive", "price_per_km IS NULL OR price_per_km > 0");
 
                             t.HasCheckConstraint("ck_cars_price_positive", "price_per_hour > 0");
 
@@ -427,6 +434,18 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_verified");
 
+                    b.Property<DateTimeOffset?>("PayoutSetupReminderSentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("payout_setup_reminder_sent_at");
+
+                    b.Property<bool>("PayoutsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("payouts_enabled");
+
+                    b.Property<DateTimeOffset?>("PayoutsUpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("payouts_updated_at");
+
                     b.Property<double>("RatingAverage")
                         .HasColumnType("double precision")
                         .HasColumnName("rating_average");
@@ -439,6 +458,11 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("service_radius_km");
 
+                    b.Property<string>("StripeAccountId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("stripe_account_id");
+
                     b.Property<string>("TimeZoneId")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -447,6 +471,10 @@ namespace Joyridr.Data.Migrations
 
                     b.HasKey("UserId")
                         .HasName("pk_joy_drivers");
+
+                    b.HasIndex("StripeAccountId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_joy_drivers_stripe_account_id");
 
                     b.HasIndex("BaseLatitude", "BaseLongitude")
                         .HasDatabaseName("ix_joy_drivers_base_latitude_base_longitude");
@@ -601,6 +629,11 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("captured_at");
 
+                    b.Property<string>("ChargeId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("charge_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -612,10 +645,20 @@ namespace Joyridr.Data.Migrations
                         .HasColumnName("currency")
                         .IsFixedLength();
 
+                    b.Property<decimal>("DriverAmount")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("driver_amount");
+
                     b.Property<string>("FailureReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("failure_reason");
+
+                    b.Property<decimal>("PlatformFeeAmount")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("platform_fee_amount");
 
                     b.Property<string>("Provider")
                         .IsRequired()
@@ -647,6 +690,24 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("status");
 
+                    b.Property<DateTimeOffset?>("TransferDueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("transfer_due_at");
+
+                    b.Property<string>("TransferFailureReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("transfer_failure_reason");
+
+                    b.Property<string>("TransferId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("transfer_id");
+
+                    b.Property<DateTimeOffset?>("TransferredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("transferred_at");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
@@ -660,6 +721,9 @@ namespace Joyridr.Data.Migrations
                     b.HasIndex("RideId")
                         .IsUnique()
                         .HasDatabaseName("ix_payments_ride_id");
+
+                    b.HasIndex("TransferDueAt", "TransferId")
+                        .HasDatabaseName("ix_payments_transfer_due_at_transfer_id");
 
                     b.ToTable("payments", (string)null);
                 });
@@ -909,6 +973,24 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("declined_at");
 
+                    b.Property<string>("DestinationAddress")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("destination_address");
+
+                    b.Property<double?>("DestinationLatitude")
+                        .HasColumnType("double precision")
+                        .HasColumnName("destination_latitude");
+
+                    b.Property<double?>("DestinationLongitude")
+                        .HasColumnType("double precision")
+                        .HasColumnName("destination_longitude");
+
+                    b.Property<decimal?>("DistanceKm")
+                        .HasPrecision(7, 1)
+                        .HasColumnType("numeric(7,1)")
+                        .HasColumnName("distance_km");
+
                     b.Property<Guid>("DriverId")
                         .HasColumnType("uuid")
                         .HasColumnName("driver_id");
@@ -945,6 +1027,11 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("numeric(10,2)")
                         .HasColumnName("price");
 
+                    b.Property<decimal?>("PricePerKm")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("price_per_km");
+
                     b.Property<DateTimeOffset?>("RemindDriverAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("remind_driver_at");
@@ -976,6 +1063,12 @@ namespace Joyridr.Data.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("status");
 
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("type");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
@@ -1006,6 +1099,8 @@ namespace Joyridr.Data.Migrations
 
                     b.ToTable("rides", null, t =>
                         {
+                            t.HasCheckConstraint("ck_rides_destination", "type <> 'Destination' OR (destination_latitude IS NOT NULL AND destination_longitude IS NOT NULL AND distance_km IS NOT NULL AND price_per_km IS NOT NULL)");
+
                             t.HasCheckConstraint("ck_rides_price", "price >= 0");
 
                             t.HasCheckConstraint("ck_rides_times", "ends_at > starts_at");

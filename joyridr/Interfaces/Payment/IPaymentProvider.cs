@@ -18,15 +18,22 @@ public enum ProviderPaymentState
     Canceled,
 }
 
+/// <summary>Where a driver's payout account stands at the provider.</summary>
+public record ConnectedAccountStatus(bool PayoutsEnabled, bool DetailsSubmitted);
+
 /// <summary>
 /// Hold money at booking, take it when the driver confirms, release or refund it otherwise.
 /// Maps directly onto Stripe PaymentIntents with capture_method=manual.
+/// Drivers are paid with Stripe Connect (Express accounts, separate charges and transfers): the rider's
+/// money lands in JOYRIDR's balance, and the driver's share is transferred to their account after the ride.
 /// </summary>
 public interface IPaymentProvider
 {
     string Name { get; }
     Task<PaymentAuthorizationResult> AuthorizeAsync(Guid rideId, decimal amount, string currency, CancellationToken ct);
-    Task CaptureAsync(string providerPaymentId, CancellationToken ct);
+
+    /// <summary>Takes the held money. Returns the charge it created (what driver payouts are funded from), if any.</summary>
+    Task<string?> CaptureAsync(string providerPaymentId, CancellationToken ct);
     Task VoidAsync(string providerPaymentId, CancellationToken ct);
     Task RefundAsync(string providerPaymentId, decimal amount, CancellationToken ct);
 
@@ -35,4 +42,23 @@ public interface IPaymentProvider
 
     /// <summary>What the app needs to show the payment sheet again, e.g. after it was closed. Null when not needed.</summary>
     Task<string?> GetClientSecretAsync(string providerPaymentId, CancellationToken ct);
+
+    // ---- Driver payouts (Stripe Connect) ----
+
+    /// <summary>Creates the driver's payout account. Returns its id.</summary>
+    Task<string> CreateConnectedAccountAsync(Guid driverId, string email, CancellationToken ct);
+
+    /// <summary>
+    /// A one-time link to the provider's hosted onboarding (identity, bank account). Null when there's nothing
+    /// to fill in (the fake provider), in which case the account is ready at once.
+    /// </summary>
+    Task<string?> CreateOnboardingLinkAsync(string accountId, string returnUrl, string refreshUrl, CancellationToken ct);
+
+    /// <summary>A one-time link to the driver's own payouts dashboard (balance, bank payouts). Null when there's none.</summary>
+    Task<string?> CreateDashboardLinkAsync(string accountId, CancellationToken ct);
+
+    Task<ConnectedAccountStatus> GetAccountStatusAsync(string accountId, CancellationToken ct);
+
+    /// <summary>Sends the driver's share of a ride to their account. Returns the transfer id. Safe to retry.</summary>
+    Task<string> TransferAsync(Guid rideId, string accountId, decimal amount, string currency, string? chargeId, CancellationToken ct);
 }

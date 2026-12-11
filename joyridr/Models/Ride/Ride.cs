@@ -21,6 +21,7 @@ public class Ride
     public Car Car { get; set; } = null!;
 
     public RideStatus Status { get; set; }
+    public RideType Type { get; set; } = RideType.Joyride;
 
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset EndsAt { get; set; }
@@ -30,6 +31,17 @@ public class Ride
     public double? MeetingLatitude { get; set; }
     public double? MeetingLongitude { get; set; }
     public string? MeetingAddress { get; set; }
+
+    /// <summary>Destination rides only: where the rider wants to go.</summary>
+    public double? DestinationLatitude { get; set; }
+    public double? DestinationLongitude { get; set; }
+    public string? DestinationAddress { get; set; }
+
+    /// <summary>Destination rides only: driving distance from the pickup to the destination, in km (1 decimal).</summary>
+    public decimal? DistanceKm { get; set; }
+
+    /// <summary>Destination rides only: the car's price per km at booking time.</summary>
+    public decimal? PricePerKm { get; set; }
 
     public string? RiderNote { get; set; }
 

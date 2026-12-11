@@ -46,6 +46,8 @@ public class JoyDriverProfileConfiguration : IEntityTypeConfiguration<JoyDriverP
         b.Property(p => p.City).HasMaxLength(100);
         b.Property(p => p.BaseAddress).HasMaxLength(300);
         b.Property(p => p.TimeZoneId).HasMaxLength(64);
+        b.Property(p => p.StripeAccountId).HasMaxLength(64);
+        b.HasIndex(p => p.StripeAccountId).IsUnique();
         // Speeds up the bounding-box part of the nearby search.
         b.HasIndex(p => new { p.BaseLatitude, p.BaseLongitude });
     }

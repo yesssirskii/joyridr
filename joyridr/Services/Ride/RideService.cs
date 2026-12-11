@@ -27,18 +27,79 @@ public class RideService(
     AvailabilityService availability,
     IPaymentProvider payments,
     NotificationService notifications,
+    IRouteService routes,
     IOptions<RideOptions> rideOptions,
+    IOptions<PayoutOptions> payoutOptions,
     IOptions<StripeOptions> stripeOptions,
     TimeProvider clock,
     ILogger<RideService> logger)
 {
     private readonly RideOptions _options = rideOptions.Value;
+    private readonly PayoutOptions _payouts = payoutOptions.Value;
 
-    public async Task<RideDto> CreateAsync(Guid riderId, CreateRideRequest request, CancellationToken ct)
+    /// <summary>The price of a destination ride, before booking. Same calculation the booking itself uses.</summary>
+    public async Task<RideQuoteDto> QuoteAsync(Guid riderId, RideQuoteRequest request, CancellationToken ct)
+    {
+        var car = await LoadBookableCarAsync(riderId, request.CarId, ct);
+        var route = await ResolveDestinationRouteAsync(car, request.MeetingPointType,
+            request.PickupLatitude, request.PickupLongitude, request.DestinationLatitude, request.DestinationLongitude, ct);
+        return new RideQuoteDto(route.DistanceKm, route.TravelMinutes, route.DurationMinutes, car.PricePerKm!.Value,
+            route.Price, car.Currency, _options.FreeCancellationHours);
+    }
+
+    private record DestinationRoute(decimal DistanceKm, int TravelMinutes, int DurationMinutes, decimal Price);
+
+    /// <summary>
+    /// Works out a destination ride: the pickup (the rider's pin, or the driver's base), the driving route
+    /// from there to the destination, how long it blocks the driver, and the price. The price is always
+    /// calculated here, never taken from the app.
+    /// </summary>
+    private async Task<DestinationRoute> ResolveDestinationRouteAsync(Car car, MeetingPointType meetingPointType,
+        double? pickupLatitude, double? pickupLongitude, double destinationLatitude, double destinationLongitude, CancellationToken ct)
+    {
+        if (car.PricePerKm is not { } pricePerKm)
+            throw ApiException.Conflict("This car isn't offered for destination rides.", "destination_not_offered");
+
+        var driver = car.Driver;
+        double fromLatitude, fromLongitude;
+        switch (meetingPointType)
+        {
+            case MeetingPointType.DriverComesToRider:
+                if (pickupLatitude is null || pickupLongitude is null)
+                    throw ApiException.BadRequest("Send your pickup location.", "meeting_point_required");
+                EnsureWithinServiceArea(driver, pickupLatitude.Value, pickupLongitude.Value);
+                (fromLatitude, fromLongitude) = (pickupLatitude.Value, pickupLongitude.Value);
+                break;
+            case MeetingPointType.RiderComesToDriver:
+                if (driver.BaseLatitude is null || driver.BaseLongitude is null)
+                    throw ApiException.Conflict("This driver hasn't set a pickup location yet. Choose another meeting option.", "driver_has_no_location");
+                (fromLatitude, fromLongitude) = (driver.BaseLatitude.Value, driver.BaseLongitude.Value);
+                break;
+            default:
+                // The price depends on the pickup, so it can't be left open to change later.
+                throw ApiException.BadRequest("Destination rides start at your pin or at the driver's place.", "invalid_meeting_point");
+        }
+
+        var route = await routes.GetDrivingRouteAsync(fromLatitude, fromLongitude, destinationLatitude, destinationLongitude, ct)
+                    ?? throw ApiException.BadRequest("There's no driving route to that destination.", "no_route");
+        var km = RidePricing.DistanceKm(route.DistanceMeters);
+        if (km < 1)
+            throw ApiException.BadRequest("The destination is too close to the pickup.", "destination_too_close");
+        if (km > _options.MaxDestinationKm)
+            throw ApiException.BadRequest($"Destination rides can be at most {_options.MaxDestinationKm} km.", "destination_too_far");
+
+        var duration = RidePricing.RoundDuration(route.TravelSeconds, _options.StepMinutes);
+        if (duration > _options.MaxDestinationDurationMinutes)
+            throw ApiException.BadRequest($"Destination rides can take at most {_options.MaxDestinationDurationMinutes / 60} hours.", "destination_too_far");
+
+        return new DestinationRoute(km, (int)Math.Ceiling(route.TravelSeconds / 60), duration, RidePricing.CalculateDistance(pricePerKm, km));
+    }
+
+    private async Task<Car> LoadBookableCarAsync(Guid riderId, Guid carId, CancellationToken ct)
     {
         var car = await db.Cars
             .Include(c => c.Driver).ThenInclude(d => d.User)
-            .FirstOrDefaultAsync(c => c.Id == request.CarId && c.DeletedAt == null, ct);
+            .FirstOrDefaultAsync(c => c.Id == carId && c.DeletedAt == null, ct);
         if (car is null || !car.IsListed)
             throw ApiException.NotFound("Car");
         if (!car.Driver.IsAcceptingRides)
@@ -47,12 +108,30 @@ public class RideService(
             throw ApiException.BadRequest("You can't book your own car.", "own_car");
         if (await BlockService.AnyBetweenAsync(db, riderId, car.DriverId, ct))
             throw BlockService.Blocked("You can't book this driver.");
+        return car;
+    }
+
+    public async Task<RideDto> CreateAsync(Guid riderId, CreateRideRequest request, CancellationToken ct)
+    {
+        var car = await LoadBookableCarAsync(riderId, request.CarId, ct);
+
+        var destination = request.Type == RideType.Destination;
+        DestinationRoute? route = null;
+        if (destination)
+        {
+            if (request.DestinationLatitude is null || request.DestinationLongitude is null)
+                throw ApiException.BadRequest("Send the destination (destinationLatitude/destinationLongitude).", "destination_required");
+            route = await ResolveDestinationRouteAsync(car, request.MeetingPointType, request.MeetingLatitude, request.MeetingLongitude,
+                request.DestinationLatitude.Value, request.DestinationLongitude.Value, ct);
+        }
+        var durationMinutes = route?.DurationMinutes ?? request.DurationMinutes;
 
         var startsAt = request.StartsAt.ToUniversalTime();
-        await availability.EnsureBookableAsync(car.Driver, startsAt, request.DurationMinutes, ct);
+        await availability.EnsureBookableAsync(car.Driver, startsAt, durationMinutes, ct, destination);
 
         var now = clock.GetUtcNow();
-        var price = RidePricing.Calculate(car.PricePerHour, request.DurationMinutes);
+        var price = route?.Price ?? RidePricing.Calculate(car.PricePerHour, durationMinutes);
+        var (platformFee, driverAmount) = RidePricing.Split(price, _payouts.CommissionPercent);
         var ride = new Ride
         {
             RiderId = riderId,
@@ -61,10 +140,16 @@ public class RideService(
             Car = car,
             Driver = car.Driver.User,
             Status = RideStatus.AwaitingPayment,
+            Type = request.Type,
             StartsAt = startsAt,
-            EndsAt = startsAt.AddMinutes(request.DurationMinutes),
-            DurationMinutes = request.DurationMinutes,
+            EndsAt = startsAt.AddMinutes(durationMinutes),
+            DurationMinutes = durationMinutes,
             MeetingPointType = request.MeetingPointType,
+            DestinationLatitude = destination ? request.DestinationLatitude : null,
+            DestinationLongitude = destination ? request.DestinationLongitude : null,
+            DestinationAddress = destination ? request.DestinationAddress?.Trim() : null,
+            DistanceKm = route?.DistanceKm,
+            PricePerKm = destination ? car.PricePerKm : null,
             RiderNote = request.Note?.Trim(),
             Price = price,
             Currency = car.Currency,
@@ -72,6 +157,8 @@ public class RideService(
             {
                 Provider = payments.Name,
                 Amount = price,
+                PlatformFeeAmount = platformFee,
+                DriverAmount = driverAmount,
                 Currency = car.Currency,
                 Status = PaymentStatus.Pending,
             },
@@ -145,7 +232,7 @@ public class RideService(
         if (ride.RiderId != riderId)
             throw ApiException.NotFound("Ride");
         await SyncPaymentAsync(ride, ct);
-        return RideDto.From(ride, riderId);
+        return RideDto.From(ride, riderId, _options.FreeCancellationHours);
     }
 
     /// <summary>The webhook's way in: Stripe tells us something happened to a payment.</summary>
@@ -205,7 +292,7 @@ public class RideService(
         if (ride.RespondBy < now)
             throw ApiException.Conflict("This request has expired.", "request_expired");
 
-        await payments.CaptureAsync(ride.Payment!.ProviderPaymentId!, ct);
+        ride.Payment!.ChargeId = await payments.CaptureAsync(ride.Payment.ProviderPaymentId!, ct);
         ride.Payment.Status = PaymentStatus.Captured;
         ride.Payment.CapturedAt = now;
 
@@ -220,8 +307,11 @@ public class RideService(
             ride.MeetingAddress = driver.BaseAddress;
         }
 
+        var rideName = ride.Type == RideType.Destination
+            ? $"destination ride{(ride.DestinationAddress is { } to ? $" to {to}" : "")}"
+            : "ride";
         notifications.Add(ride.RiderId, NotificationType.RideConfirmed, "Ride confirmed! 🏁",
-            $"{UserNames.Display(ride.Driver)} confirmed your ride in the {CarName(ride.Car)} on {FormatStart(ride)}.", ride.Id);
+            $"{UserNames.Display(ride.Driver)} confirmed your {rideName} in the {CarName(ride.Car)} on {FormatStart(ride)}.", ride.Id);
         return await SaveAndReturnAsync(ride, driverId, ct);
     }
 
@@ -328,7 +418,10 @@ public class RideService(
             var hoursBeforeStart = (ride.StartsAt - now).TotalHours;
             if (fullRefund || hoursBeforeStart >= _options.FreeCancellationHours)
                 await RefundAsync(ride.Payment!, ride.Payment!.Amount, now, ct);
-            // Late cancellation: no refund. The driver blocked this time for the rider.
+            else
+                // Late cancellation: no refund. The driver kept this time free, so they're paid as if
+                // the ride had happened, once its booked time is over.
+                ScheduleDriverPayout(ride, ride.EndsAt);
         }
         else
         {
@@ -362,6 +455,8 @@ public class RideService(
         if (ride.RiderId != userId && ride.DriverId != userId)
             throw ApiException.NotFound("Ride");
         EnsureStatus(ride, RideStatus.AwaitingPayment, RideStatus.Requested, RideStatus.Confirmed);
+        if (ride.Type == RideType.Destination)
+            throw ApiException.BadRequest("The pickup of a destination ride is part of its price and can't be changed. Cancel and book again instead.", "meeting_point_fixed");
 
         switch (ride.MeetingPointType)
         {
@@ -417,6 +512,7 @@ public class RideService(
     {
         ride.Status = RideStatus.Completed;
         ride.CompletedAt = now;
+        ScheduleDriverPayout(ride, now);
         ride.Driver.DriverProfile!.CompletedRides++;
         if (ride.Rider.RiderProfile is not null)
             ride.Rider.RiderProfile.CompletedRides++;
@@ -476,7 +572,7 @@ public class RideService(
         var ride = await RidesWithDetails().AsNoTracking().FirstOrDefaultAsync(r => r.Id == rideId, ct);
         if (ride is null || (ride.RiderId != userId && ride.DriverId != userId))
             throw ApiException.NotFound("Ride");
-        return RideDto.From(ride, userId, clientSecret);
+        return RideDto.From(ride, userId, _options.FreeCancellationHours, clientSecret);
     }
 
     public async Task<PagedResult<RideDto>> ListAsync(Guid userId, UserRole role, RideListView view, int page, int pageSize, CancellationToken ct)
@@ -490,7 +586,7 @@ public class RideService(
 
         var total = await query.CountAsync(ct);
         var rides = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return new PagedResult<RideDto>(rides.Select(r => RideDto.From(r, userId)).ToList(), page, pageSize, total);
+        return new PagedResult<RideDto>(rides.Select(r => RideDto.From(r, userId, _options.FreeCancellationHours)).ToList(), page, pageSize, total);
     }
 
     /// <summary>
@@ -507,7 +603,7 @@ public class RideService(
         query = view is { } v ? FilterByView(query, v) : query.OrderByDescending(r => r.StartsAt);
         var total = await query.CountAsync(ct);
         var rides = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return new PagedResult<RideDto>(rides.Select(r => RideDto.From(r, viewerId)).ToList(), page, pageSize, total);
+        return new PagedResult<RideDto>(rides.Select(r => RideDto.From(r, viewerId, _options.FreeCancellationHours)).ToList(), page, pageSize, total);
     }
 
     /// <summary>The filter and sort order behind each My rides view, shared with the admin's All rides.</summary>
@@ -711,8 +807,22 @@ public class RideService(
         if (window / 2 < remindBefore) remindBefore = window / 2;
         ride.RemindDriverAt = window >= TimeSpan.FromMinutes(30) ? ride.RespondBy - remindBefore : null;
 
+        var what = ride.Type == RideType.Destination
+            ? $"a destination ride ({ride.DistanceKm?.ToString("0.#", CultureInfo.InvariantCulture)} km{(ride.DestinationAddress is { } to ? $" to {to}" : "")}) on {FormatStart(ride)}"
+            : $"a ride on {FormatStart(ride)} for {ride.DurationMinutes} min";
         notifications.Add(driver.Id, NotificationType.RideRequested, "New ride request 🔑",
-            $"Someone wants a ride on {FormatStart(ride)} for {ride.DurationMinutes} min. Respond by {FormatLocal(ride, ride.RespondBy.Value)}.", ride.Id);
+            $"Someone wants {what}. Respond by {FormatLocal(ride, ride.RespondBy.Value)}.", ride.Id);
+    }
+
+    /// <summary>
+    /// Sets when the driver's share is sent (see <see cref="PayoutService.ProcessDueTransfersAsync"/>):
+    /// <see cref="PayoutOptions.TransferDelayMinutes"/> after <paramref name="from"/>. Only for captured, unrefunded payments.
+    /// </summary>
+    private void ScheduleDriverPayout(Ride ride, DateTimeOffset from)
+    {
+        if (ride.Payment is not { Status: PaymentStatus.Captured, TransferId: null } payment || payment.DriverAmount <= 0)
+            return;
+        payment.TransferDueAt = from.AddMinutes(_payouts.TransferDelayMinutes);
     }
 
     /// <summary>Releases the hold on the rider's card for a ride that never got confirmed.</summary>
@@ -762,7 +872,7 @@ public class RideService(
             throw ApiException.Conflict("This ride was just changed by someone else. Refresh and try again.", "ride_changed");
         }
         await notifications.SendPushesAsync(ct);
-        return RideDto.From(ride, viewerId);
+        return RideDto.From(ride, viewerId, _options.FreeCancellationHours);
     }
 
     private static void EnsureDriver(Ride ride, Guid driverId)
@@ -782,7 +892,7 @@ public class RideService(
     private static string FormatStart(Ride ride) => FormatLocal(ride, ride.StartsAt);
 
     /// <summary>Formats a time in the driver's time zone, since that's where the ride happens.</summary>
-    private static string FormatLocal(Ride ride, DateTimeOffset time)
+    internal static string FormatLocal(Ride ride, DateTimeOffset time)
     {
         var timeZoneId = ride.Driver?.DriverProfile?.TimeZoneId ?? ride.Car?.Driver?.TimeZoneId;
         var local = timeZoneId is not null && TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId, out var tz)

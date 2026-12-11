@@ -22,11 +22,13 @@ public record CarSummaryDto(
     int PassengerSeats,
     decimal PricePerHour,
     string Currency,
-    string? PhotoUrl)
+    string? PhotoUrl,
+    // Set when the car can be booked for destination rides.
+    decimal? PricePerKm)
 {
     public static CarSummaryDto From(Car c) => new(
         c.Id, c.Make, c.Model, c.Year, c.Color, c.Category, c.Transmission, c.Horsepower, c.PassengerSeats,
-        c.PricePerHour, c.Currency, c.Photos.OrderBy(p => p.SortOrder).FirstOrDefault()?.Url);
+        c.PricePerHour, c.Currency, c.Photos.OrderBy(p => p.SortOrder).FirstOrDefault()?.Url, c.PricePerKm);
 }
 
 /// <summary>
@@ -66,7 +68,8 @@ public record CarDetailDto(
     bool IsActive,
     // Only filled in for the car's owner:
     string? LicensePlate,
-    string? RejectionReason)
+    string? RejectionReason,
+    decimal? PricePerKm)
 {
     public static CarDetailDto From(Car c, bool isOwner) => new(
         c.Id, c.Make, c.Model, c.Year, c.Color, c.Category, c.Transmission, c.Horsepower, c.ZeroToHundredSeconds,
@@ -74,7 +77,8 @@ public record CarDetailDto(
         c.Photos.OrderBy(p => p.SortOrder).Select(CarPhotoDto.From).ToList(),
         DriverSummaryDto.From(c.Driver), c.Status, c.IsActive,
         isOwner ? c.LicensePlate : null,
-        isOwner ? c.RejectionReason : null);
+        isOwner ? c.RejectionReason : null,
+        c.PricePerKm);
 }
 
 public record UpsertCarRequest(
@@ -92,7 +96,9 @@ public record UpsertCarRequest(
     [MaxLength(20)] string? LicensePlate,
     [Range(1.0, 100000.0)] decimal PricePerHour,
     [RegularExpression("^[A-Z]{3}$")] string? Currency,
-    bool IsActive = true);
+    bool IsActive = true,
+    // Destination rides only; null turns them off for this car.
+    [Range(0.1, 100.0)] decimal? PricePerKm = null);
 
 /// <summary>Filters for the nearby search. Built by the controller from query parameters.</summary>
 public record NearbyCarsQuery(

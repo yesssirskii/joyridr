@@ -25,6 +25,16 @@ public class JoyDriverProfile
 
     public bool IsAcceptingRides { get; set; } = true;
 
+    /// <summary>The driver's Stripe Connect (Express) account, created when they start setting up payouts.</summary>
+    public string? StripeAccountId { get; set; }
+
+    /// <summary>Stripe says the account can receive payouts. Kept up to date by the Connect webhook and the payouts screen.</summary>
+    public bool PayoutsEnabled { get; set; }
+    public DateTimeOffset? PayoutsUpdatedAt { get; set; }
+
+    /// <summary>When we last told the driver a payout is waiting for them to finish setup (sent once per waiting period).</summary>
+    public DateTimeOffset? PayoutSetupReminderSentAt { get; set; }
+
     /// <summary>Set by an admin once the driver's licence/identity has been checked.</summary>
     public bool IsVerified { get; set; }
 

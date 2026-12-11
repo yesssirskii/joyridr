@@ -114,6 +114,8 @@ public static class DevSeeder
         TopSpeedKmh = topSpeed,
         PassengerSeats = seats,
         PricePerHour = pricePerHour,
+        // Every demo car also does destination rides, at roughly €2/km for a €150/h car.
+        PricePerKm = Math.Round(pricePerHour / 75m, 2),
         Status = status,
         Description = $"{year} {make} {model} in {color}.",
     };
