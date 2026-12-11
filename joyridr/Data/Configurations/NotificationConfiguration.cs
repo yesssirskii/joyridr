@@ -21,6 +21,7 @@ public class DeviceTokenConfiguration : IEntityTypeConfiguration<DeviceToken>
     {
         b.Property(d => d.Token).HasMaxLength(256);
         b.Property(d => d.Platform).HasMaxLength(16);
+        b.Property(d => d.Environment).HasMaxLength(16).HasDefaultValue(DeviceEnvironments.Production);
         b.HasIndex(d => d.Token).IsUnique();
         b.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
     }

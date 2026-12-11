@@ -60,6 +60,7 @@ Settings come from `appsettings.json`, then `appsettings.{Environment}.json`, th
 | `Stripe` | `SecretKey`, `PublishableKey`, `WebhookSecret`, `ConnectWebhookSecret`, `ApplePayMerchantId` (`merchant.org.joyridr`), `MerchantCountryCode` (HR), `MerchantDisplayName` | No `SecretKey` → `FakePaymentProvider` |
 | `Payouts` | `CommissionPercent` 15, `TransferDelayMinutes` 15 | `PayoutOptions` |
 | `AppleMaps` | `TeamId`, `KeyId`, `PrivateKey` (the Maps key's .p8 text; `\n` escapes are fine) | Not set → `FakeRouteService` (straight line × 1.3 at 60 km/h) |
+| `Apns` | `TeamId`, `KeyId`, `PrivateKey` (the APNs key's .p8 text), `BundleId` (`net.joyridr-ios`) | Not set → `LoggingPushSender` |
 | `Email` | `ResendApiKey`, `From` | No key → `LoggingEmailSender` |
 | `Database` | `MigrateOnStartup`, `SeedDemoData`, `DemoPassword` | On in Development and Dev |
 | `BackgroundJobs` | `Enabled` (true) | Turns `RideExpiryWorker` off |
@@ -123,6 +124,14 @@ JSON is camelCase, enums are camelCase strings, dates are ISO 8601 (possibly wit
 - Test cards: `4242 4242 4242 4242`, `4000 0025 0000 3155` (3-D Secure), `4000 0000 0000 0002` (declined).
 - Apple Pay works in test mode with merchant `merchant.org.joyridr`; live mode needs its own Apple Pay certificate in the live Stripe account.
 
+### Push notifications (APNs)
+
+- The app asks for permission after sign-in and registers its token with `POST /api/devices {token, environment}`. `environment` is `sandbox` for builds run from Xcode (and the Simulator) and `production` for TestFlight / App Store builds; the app reads it from its provisioning profile. Logout calls `DELETE /api/devices/{token}` before the session is dropped; deleting an account removes its tokens.
+- Every inbox notification (`NotificationService.Add` → `SendPushesAsync`) and every chat message (`PushAsync`) becomes a push to all of the user's devices. Data keys next to `aps`: `type`, `notificationId`, `rideId`, `carId`, or `conversationId`/`messageId` for chat. `badge` = unread inbox count, `thread-id` = the ride id.
+- `ApnsPushSender` talks HTTP/2 to `api.push.apple.com` or `api.sandbox.push.apple.com` per token, signs with the .p8 key (`Es256Jwt`, reused for 50 min), and sends `apns-topic` = bundle id, `apns-push-type: alert`, `apns-priority: 10`. Tokens Apple rejects (410 / `BadDeviceToken` / `Unregistered`) are deleted. A failed push never fails the request.
+- The app shows banners while open, refreshes the bell when a push arrives, keeps the icon badge in step with the unread count, and opens the ride or chat when a push is tapped. It still polls every 2 minutes in case pushes are off.
+- Try it on the Simulator without a key: `xcrun simctl push booted net.joyridr-ios payload.apns`.
+
 ### Background jobs
 
 `RideExpiryWorker` runs `RideService.ExpireStaleAsync` every minute: expires unpaid bookings and unanswered requests (releasing holds), sends driver reminders, cancels confirmed rides never started (full refund) and auto-completes started rides. It then runs `PayoutService` (due transfers and payout-setup reminders). `EmailDispatcher` sends queued emails.
@@ -133,12 +142,12 @@ JSON is camelCase, enums are camelCase strings, dates are ISO 8601 (possibly wit
 dotnet test
 ```
 
-xUnit unit tests (`joyridr.Tests`) cover scheduling, geo, pricing (hourly, per km, commission split), route fallbacks, the Apple Maps JWT and payout status. GitHub Actions (`.github/workflows/ci.yml`) builds, tests and builds the Docker image on pushes and PRs to `dev` and `main`.
+xUnit unit tests (`joyridr.Tests`) cover scheduling, geo, pricing (hourly, per km, commission split), route fallbacks, the Apple Maps JWT, payout status and the APNs sender (hosts, headers, payload, rejected tokens). GitHub Actions (`.github/workflows/ci.yml`) builds, tests and builds the Docker image on pushes and PRs to `dev` and `main`.
 
 ### Deployment (Railway Dev)
 
 - Railway project "joyridr-db", environment "dev" (EU West). Services: `Postgres` (private only) and the API, built from the root `Dockerfile`, deploying branch `dev` after CI passes ("Wait for CI").
-- Variables: `ASPNETCORE_ENVIRONMENT=Dev`, `ConnectionStrings__Default`, `Jwt__SigningKey`, `Database__DemoPassword`, `Stripe__*` (incl. `Stripe__ConnectWebhookSecret`), `Email__*`, `AppleMaps__TeamId/KeyId/PrivateKey`.
+- Variables: `ASPNETCORE_ENVIRONMENT=Dev`, `ConnectionStrings__Default`, `Jwt__SigningKey`, `Database__DemoPassword`, `Stripe__*` (incl. `Stripe__ConnectWebhookSecret`), `Email__*`, `AppleMaps__TeamId/KeyId/PrivateKey`, `Apns__TeamId/KeyId/PrivateKey`.
 - Volume at `/app/wwwroot/uploads` for photos. Domain: https://joyridr-dev.up.railway.app.
 - Docker isn't installed on the Mac, so the Dockerfile is only checked by CI and Railway.
 
@@ -164,8 +173,8 @@ Bundle id `net.joyridr-ios`, team `5H7T3AKKZY`. Entitlements: Apple Pay (`mercha
 
 ```
 joyridr-ios/
-├── App/            Entry point, RootView (auth vs rider vs driver)
-├── Core/           Networking (APIClient), Auth (TokenStore, SessionStore), Location, Localization, Images, AppConfig
+├── App/            Entry point, AppDelegate (push token and taps), RootView (auth vs rider vs driver)
+├── Core/           Networking (APIClient), Auth (TokenStore, SessionStore), Push (PushService, PushRouter), Location, Localization, Images, AppConfig
 ├── Models/         Codable mirrors of the API's JSON
 ├── Services/       One struct per API area; every endpoint call lives here
 ├── DesignSystem/   Theme, fonts, components

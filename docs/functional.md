@@ -92,7 +92,7 @@ A user picks rider or driver when signing up. Admins are set up by the team.
 
 ## Notifications
 
-In-app notifications (bell icon, with an unread badge) are created for:
+Notifications appear in the app (bell icon, with an unread badge) and, once the user allows it, as push notifications on the iPhone, with the unread count on the app icon. Chat messages are pushed too but don't go in the bell. Notifications are created for:
 
 | Event | Who is notified |
 |---|---|
@@ -108,7 +108,7 @@ In-app notifications (bell icon, with an unread badge) are created for:
 | Payout sent | Driver |
 | Payout waiting for setup | Driver |
 
-Tapping a notification about a ride opens that ride.
+Tapping a notification about a ride (in the app or on the lock screen) opens that ride; tapping a chat push opens the conversation. Logging out stops pushes to that phone.
 
 ## Admin
 
