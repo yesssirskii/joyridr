@@ -1,0 +1,39 @@
+# JOYRIDR — instructions for Claude
+
+## What this is
+JOYRIDR is an iOS app where riders book time in a driver's sports car.
+- `joyridr/` (this repo) — backend: ASP.NET Core (.NET 10) Web API, EF Core + Postgres, Stripe. GitHub: yesssirskii/joyridr
+- `joyridr-ios/` (sibling folder) — SwiftUI iPhone app (iOS 26+), Stripe PaymentSheet. GitHub: yesssirskii/joyridr-ios. Its `CLAUDE.md` imports this file.
+- Docs: [`docs/functional.md`](docs/functional.md) (what the product does), [`docs/technical.md`](docs/technical.md) (how to run, configure and change it), [`docs/architecture.md`](docs/architecture.md) (how the pieces fit). Update them in the same PR as any change in behaviour.
+
+## Git and GitHub
+- Branches: `main` = future production; never branch from or merge into it unless told. `dev` = deployed to Railway Dev. Work on `feature/*`, `fix/*`, `chore/*`, `add/*` branches cut from an up-to-date `dev`.
+- Claude may commit, push, open PRs into `dev` and merge them (`gh pr create --base dev`, `gh pr merge --merge`), then update local `dev`. Wait for CI to pass before merging.
+- No Claude attribution anywhere: no `Co-Authored-By` lines, PR title = commit message, PR body empty (`--body ""`), no PR or issue comments.
+- Both repos are PUBLIC: never commit secrets, keys, passwords, `.p8` files or real user data.
+- Leave the user's untracked files alone unless asked.
+
+## Environments
+- Local: `ASPNETCORE_ENVIRONMENT=Development` on the Mac; iOS "JOYRIDR Local" scheme.
+- Dev: Railway project "joyridr-db", environment "dev" (EU West), API at https://joyridr-dev.up.railway.app, private Postgres (`railway connect Postgres`). Railway deploys `dev` after CI passes.
+- TestFlight builds are Dev builds: "JOYRIDR Dev" scheme from `dev`, talking to Railway Dev. Dev data is real tester data — don't wipe or reseed it.
+- Secrets live in Railway variables or `dotnet user-secrets` (ids `joyridr-api` for Local, `joyridr-api-dev` for the Dev profile), never in code.
+- Docker isn't installed on the Mac; the Dockerfile is verified by CI and Railway only.
+- No production environment yet; it comes later on `main`.
+
+## Code conventions
+- iOS localization: Angular-style `Localization/en.json` and `hr.json`, looked up with `t("key")`. Not Apple String Catalogs. Every user-facing string goes in both files.
+- Backend: Controllers → Services → AppDbContext; DTO records out; options classes in `Common/`; outside services behind an interface in `Interfaces/` with a Fake/Logging fallback when unconfigured (chosen in `Program.cs`); an EF migration for every schema change.
+- Feature folders only organize files; namespaces stay flat (`Joyridr.Services`, `Joyridr.DTOs`, ...).
+- Run `dotnet test` (backend) and build/test the iOS app in the Simulator before opening a PR.
+
+## Product rules
+- Ride types: **Joyride** (car €/h × duration) and **Destination ride** (car €/km × Apple Maps driving distance pickup → destination, computed by the backend; length = travel time rounded up to 30 min). The rider sees the full price before requesting.
+- Payment: card / Apple Pay authorized at booking, captured when the driver confirms.
+- Cancellation: a rider gets a full refund until 12h before the start. Later: no refund, and the money is split as for a completed ride. A driver cancelling always means a full refund. The rule is shown before the rider requests.
+- Payouts: Stripe Connect Express, separate charges and transfers. JOYRIDR keeps 15%; the driver's share is transferred 15 min after the ride completes.
+- Apple Pay is in Stripe test mode only (merchant `merchant.org.joyridr`); live Stripe needs its own Apple Pay certificate.
+- Domain: joyridr.org (website, legal pages, email sender).
+
+## Naming
+- A rename to "TORQ" is being considered (branch `feature/rename-torq`, outline in `docs/technical.md`). Don't rename anything until the user decides.

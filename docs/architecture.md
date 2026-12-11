@@ -1,0 +1,127 @@
+# Architecture
+
+How the parts of JOYRIDR fit together. For what the product does see [functional.md](functional.md); for running and changing it see [technical.md](technical.md).
+
+## System overview
+
+```mermaid
+flowchart LR
+    subgraph iPhone
+        App["JOYRIDR iOS app<br/>SwiftUI"]
+    end
+    subgraph Railway["Railway (EU West)"]
+        API["JOYRIDR API<br/>ASP.NET Core .NET 10"]
+        DB[("PostgreSQL")]
+        Vol[["Volume<br/>/app/wwwroot/uploads"]]
+    end
+    Stripe["Stripe<br/>PaymentIntents"]
+    Resend["Resend<br/>email"]
+    AppleMaps["Apple Maps<br/>(on device)"]
+
+    App -- "HTTPS JSON + JWT" --> API
+    App -- "PaymentSheet / Apple Pay" --> Stripe
+    App -- "reverse geocoding" --> AppleMaps
+    API --> DB
+    API --> Vol
+    API -- "authorize / capture / refund" --> Stripe
+    Stripe -- "webhooks" --> API
+    API -- "password-reset codes" --> Resend
+```
+
+- **One backend, one client.** The iOS app is the only client. Admin features live inside the app (admin role) and call `/api/admin/*`.
+- **Stateless API.** Every request carries a JWT access token. The only state outside Postgres is uploaded photos on a mounted volume.
+- **Polling, not sockets.** Notifications and chat are fetched by the app on a timer. Push notifications (APNs) are the planned way to make this instant.
+
+## Backend
+
+### Layers
+
+```mermaid
+flowchart TB
+    C["Controllers<br/>routes, auth policies, status codes"] --> S["Services<br/>business rules"]
+    S --> D["AppDbContext<br/>EF Core, snake_case"]
+    S --> I["Interfaces<br/>IPaymentProvider · IPushSender · IEmailSender · IFileStorage"]
+    I --> Impl["Stripe / Fake · Logging · Resend / Logging · LocalFileStorage"]
+    D --> PG[("Postgres")]
+    W["Hosted services<br/>RideExpiryWorker · EmailDispatcher"] --> S
+```
+
+- **Controllers** are thin: one service call per action. `ApiControllerBase` gives them the current user id.
+- **Services** own the rules and throw `ApiException` (turned into RFC 7807 ProblemDetails by `ApiExceptionHandler`).
+- **DTOs** are records; entities never leave the API.
+- **Interfaces** wrap outside systems. `Program.cs` picks the real implementation when its keys are configured and a fake or logging one otherwise, so Local runs with no accounts at all.
+- **Feature folders** (Auth, Ride, Payment, ...) exist in Controllers, Services, Interfaces, DTOs and Models, but namespaces stay flat.
+
+### Data
+
+- PostgreSQL through EF Core code-first migrations (`Data/Migrations`), snake_case names, enums stored as strings.
+- **Double booking is impossible at the database level**: a `btree_gist` exclusion constraint (`ex_rides_driver_no_overlap`) rejects overlapping active rides for one driver. The ride is inserted before any money moves, so the constraint is the lock.
+- **Optimistic concurrency** on rides through Postgres `xmin`, so a confirm and a cancel can't both win.
+- Every user has a `users` row plus either a `joy_riders` or a `joy_drivers` row with the same id.
+
+### Ride and payment state
+
+```mermaid
+sequenceDiagram
+    participant R as Rider app
+    participant API
+    participant DB as Postgres
+    participant S as Stripe
+    participant D as Driver app
+
+    R->>API: POST /api/rides
+    API->>DB: insert ride (AwaitingPayment) — overlap constraint holds the slot
+    API->>S: create PaymentIntent (capture_method=manual)
+    API-->>R: ride + client secret
+    R->>S: PaymentSheet (card / Apple Pay)
+    R->>API: POST /rides/{id}/payment/sync
+    S-->>API: webhook payment_intent.amount_capturable_updated
+    API->>DB: Requested + notification for driver
+    D->>API: GET /api/notifications (poll)
+    D->>API: POST /rides/{id}/confirm
+    API->>S: capture
+    API->>DB: Confirmed + notification for rider
+```
+
+Background work runs in `RideExpiryWorker` once a minute: unpaid bookings expire, unanswered requests expire (hold released), drivers get reminders, overdue rides are closed or auto-completed.
+
+### Notifications
+
+`NotificationService.Add` writes an inbox row in the same transaction as the change that caused it; `SendPushesAsync` runs after the save and hands each one to `IPushSender`. Today that is `LoggingPushSender`; the app polls the inbox.
+
+## iOS app
+
+```mermaid
+flowchart TB
+    V["SwiftUI views"] --> M["@Observable models<br/>one per screen"]
+    M --> Svc["Services<br/>one struct per API area"]
+    Svc --> AC["APIClient<br/>JSON, errors, token refresh"]
+    AC --> TS["TokenStore (Keychain)"]
+    M -.-> SS["SessionStore<br/>(environment)"]
+    M --> LP["LocationProvider<br/>CoreLocation + MapKit"]
+    M --> PF["RidePaymentFlow<br/>Stripe PaymentSheet"]
+```
+
+- `RootView` switches between the auth flow, the rider app and the driver app based on `SessionStore`.
+- Each screen has an `@Observable` model that calls a service; views re-render from model state.
+- Strings come from `Localization/en.json` and `hr.json` through `t("key")`.
+- Build configurations Local, Dev and Release set `JOYRIDR_API_URL`; TestFlight builds are archived from the Dev scheme.
+
+## Environments and delivery
+
+```mermaid
+flowchart LR
+    F["feature/* branch"] -- PR --> Dev["dev"]
+    Dev -- "GitHub Actions CI<br/>build, test, docker build" --> RW["Railway Dev<br/>API + Postgres"]
+    Dev -- "Xcode archive (Dev scheme)" --> TF["TestFlight"]
+    TF --> RW
+    Dev -. "later" .-> Main["main → production"]
+```
+
+| | Local | Dev |
+|---|---|---|
+| Backend | `dotnet run` on the Mac (`Development`) | Railway, Dockerfile, `ASPNETCORE_ENVIRONMENT=Dev` |
+| Database | Homebrew Postgres | Railway Postgres (private network) |
+| Secrets | `dotnet user-secrets` (`joyridr-api`) | Railway variables |
+| iOS | "JOYRIDR Local" scheme | "JOYRIDR Dev" scheme, TestFlight |
+| Payments / email | Fake unless keys set | Stripe test mode, Resend |
