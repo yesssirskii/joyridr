@@ -32,10 +32,12 @@ public record DriverSummaryDto(
     string? City,
     bool IsVerified,
     double RatingAverage,
-    int RatingCount)
+    int RatingCount,
+    // How far the driver picks riders up (km), for the pickup map.
+    int ServiceRadiusKm)
 {
     public static DriverSummaryDto From(JoyDriverProfile p) => new(
-        p.UserId, UserNames.Display(p.User), p.User.AvatarUrl, p.City, p.IsVerified, p.RatingAverage, p.RatingCount);
+        p.UserId, UserNames.Display(p.User), p.User.AvatarUrl, p.City, p.IsVerified, p.RatingAverage, p.RatingCount, p.ServiceRadiusKm);
 }
 
 /// <summary>What a rider sees when opening a driver's profile.</summary>

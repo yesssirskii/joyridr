@@ -56,8 +56,10 @@ Settings come from `appsettings.json`, then `appsettings.{Environment}.json`, th
 |---|---|---|
 | `ConnectionStrings` | `Default` | Railway builds it from `${{Postgres.PG*}}` references |
 | `Jwt` | `Issuer`, `Audience`, `SigningKey` (≥ 32 chars, secret), `AccessTokenMinutes` (15), `RefreshTokenDays` (30) | |
-| `Rides` | `MinLeadTimeMinutes` 120, `MaxAdvanceDays` 60, `Min/MaxDurationMinutes` 30/240, `StepMinutes` 30, `DriverResponseHours` 24, `DriverReminderMinutes` 60, `PaymentWindowMinutes` 15, `FreeCancellationHours`, `AutoCompleteAfterMinutes` 60, `TimedOutVisibleDays` 7 | `RideOptions` |
-| `Stripe` | `SecretKey`, `PublishableKey`, `WebhookSecret`, `ApplePayMerchantId` (`merchant.org.joyridr`), `MerchantCountryCode` (HR), `MerchantDisplayName` | No `SecretKey` → `FakePaymentProvider` |
+| `Rides` | `MinLeadTimeMinutes` 120, `MaxAdvanceDays` 60, `Min/MaxDurationMinutes` 30/240, `StepMinutes` 30, `DriverResponseHours` 24, `DriverReminderMinutes` 60, `PaymentWindowMinutes` 15, `FreeCancellationHours` 12, `AutoCompleteAfterMinutes` 60, `TimedOutVisibleDays` 7, `MaxDestinationKm` 400, `MaxDestinationDurationMinutes` 480 | `RideOptions` |
+| `Stripe` | `SecretKey`, `PublishableKey`, `WebhookSecret`, `ConnectWebhookSecret`, `ApplePayMerchantId` (`merchant.org.joyridr`), `MerchantCountryCode` (HR), `MerchantDisplayName` | No `SecretKey` → `FakePaymentProvider` |
+| `Payouts` | `CommissionPercent` 15, `TransferDelayMinutes` 15 | `PayoutOptions` |
+| `AppleMaps` | `TeamId`, `KeyId`, `PrivateKey` (the Maps key's .p8 text; `\n` escapes are fine) | Not set → `FakeRouteService` (straight line × 1.3 at 60 km/h) |
 | `Email` | `ResendApiKey`, `From` | No key → `LoggingEmailSender` |
 | `Database` | `MigrateOnStartup`, `SeedDemoData`, `DemoPassword` | On in Development and Dev |
 | `BackgroundJobs` | `Enabled` (true) | Turns `RideExpiryWorker` off |
@@ -84,14 +86,15 @@ All endpoints except `/api/auth/*` and `/health` need `Authorization: Bearer <ac
 | Auth | `POST /api/auth/register` · `login` · `refresh` · `forgot-password` · `reset-password` · `logout` |
 | Me | `GET/PUT /api/me` · `PUT /api/me/rider-profile` · `POST /api/me/avatar` · `POST /api/me/delete` |
 | Drivers | `GET/PUT /api/drivers/me` · `GET /api/drivers/me/cars` · `GET /api/drivers/{id}` |
-| Schedule | `GET/PUT /api/drivers/me/schedule` · `GET/POST/DELETE /api/drivers/me/time-off` · `GET /api/drivers/{id}/schedule` · `GET /api/cars/{id}/slots` |
+| Payouts | `GET /api/drivers/me/payouts` · `POST …/onboarding-link` · `POST …/dashboard-link` · `GET /api/payouts/stripe/return` and `/refresh` (redirect to `joyridr://payouts`) |
+| Schedule | `GET/PUT /api/drivers/me/schedule` · `GET/POST/DELETE /api/drivers/me/time-off` · `GET /api/drivers/{id}/schedule` · `GET /api/cars/{id}/slots?date=&durationMinutes=&type=joyride|destination` |
 | Cars | `GET /api/cars/nearby` · `GET /api/cars/{id}` · `POST/PUT/DELETE /api/cars` · `POST/DELETE /api/cars/{id}/photos` |
-| Rides | `POST /api/rides` · `GET /api/rides?view=` · `GET /api/rides/{id}` · `GET …/payment-sheet` · `POST …/payment/sync` · `POST …/confirm` · `decline` · `cancel` · `start` · `complete` · `PUT …/meeting-point` · `POST …/reviews` |
+| Rides | `POST /api/rides/quote` · `POST /api/rides` · `GET /api/rides?view=` · `GET /api/rides/{id}` · `GET …/payment-sheet` · `POST …/payment/sync` · `POST …/confirm` · `decline` · `cancel` · `start` · `complete` · `PUT …/meeting-point` · `POST …/reviews` |
 | Chat | `GET/POST /api/conversations` · `GET …/unread-count` · `GET …/{id}` · `GET/POST …/{id}/messages` · `POST …/{id}/read` |
 | Notifications | `GET /api/notifications` · `GET …/unread-count` · `POST …/{id}/read` · `POST …/read-all` · `POST/DELETE /api/devices` |
 | Moderation | `GET/POST/DELETE /api/blocks` · `POST /api/reports` |
 | Admin | `GET /api/admin/cars` · `cars/all` · `rides` · `POST …/cars/{id}/approve` · `reject` · `POST …/drivers/{id}/verify` · `GET …/reports` · `POST …/reports/{id}/dismiss` · `remove-content` · `POST …/users/{id}/ban` |
-| Webhooks | `POST /api/payments/stripe/webhook` |
+| Webhooks | `POST /api/payments/stripe/webhook` · `POST /api/payments/stripe/connect-webhook` |
 
 JSON is camelCase, enums are camelCase strings, dates are ISO 8601 (possibly with fractional seconds).
 
@@ -101,12 +104,28 @@ JSON is camelCase, enums are camelCase strings, dates are ISO 8601 (possibly wit
 - The app shows Stripe's PaymentSheet (`GET …/payment-sheet`), then calls `POST …/payment/sync`. The webhook does the same on the server, so either path moves the ride to Requested.
 - Confirm → capture. Decline / expiry / rider cancel before confirm → cancel the intent. Cancellation after capture → refund (full or none, see functional docs).
 - Webhook events: `payment_intent.amount_capturable_updated`, `payment_intent.payment_failed`, `payment_intent.canceled`, signed with `Stripe__WebhookSecret`.
+- PaymentIntents carry `transfer_group = ride-{id}`; capture stores the charge id on `Payment.ChargeId`.
+
+### Driver payouts (Stripe Connect)
+
+- **Model**: Connect Express accounts, *separate charges and transfers*. The rider's money lands in JOYRIDR's balance; the driver's share is moved with a Transfer.
+- **Split**: when a payment is created, `RidePricing.Split` stores `PlatformFeeAmount` (15%, rounded to cents) and `DriverAmount` (the rest) on `Payment`, so fee + share always equals the price.
+- **Onboarding**: `POST /api/drivers/me/payouts/onboarding-link` creates the Express account (country `MerchantCountryCode`, `card_payments` + `transfers`) if needed and returns a hosted AccountLink. Its return/refresh URLs are API endpoints that redirect to `joyridr://payouts`, so the app's `ASWebAuthenticationSession` closes itself. `account.updated` on the Connect webhook (signed with `Stripe__ConnectWebhookSecret`) sets `JoyDriverProfile.PayoutsEnabled`; the status is also refreshed whenever the driver opens Payouts.
+- **When**: `Payment.TransferDueAt` = completion + `TransferDelayMinutes`, or the booked end for a late rider cancellation. Refunded payments never get one.
+- **Worker**: `PayoutService.ProcessDueTransfersAsync` (every minute, from `RideExpiryWorker`) transfers due, captured, untransferred payments to drivers with `PayoutsEnabled` (`source_transaction` = the charge, idempotency key `ride-{id}-transfer`), then notifies `PayoutSent`. A failure stores `TransferFailureReason` and retries an hour later. Drivers without payouts get one `PayoutSetupNeeded` reminder per waiting period; their payouts go out once setup is done. Booking isn't blocked for drivers without payouts.
+- **Not automated**: reversing a transfer after a dispute; do it in the Stripe dashboard.
+
+### Destination rides and routing
+
+- `IRouteService` gives driving distance and time. `AppleMapsRouteService` signs an ES256 JWT with the Maps key (`Es256Jwt`), swaps it for an access token at `maps-api.apple.com/v1/token` (cached), then calls `/v1/directions`; routes are cached briefly by rounded coordinates.
+- `POST /api/rides/quote` and `POST /api/rides` (type `destination`) both compute the route on the server: distance rounded to 0.1 km, price = `Car.PricePerKm` × km (snapshotted on the ride), length = driving time rounded up to 30 min. The client's duration and price are ignored.
+- Pickup must be *Pick me up* (inside the service radius) or *I'll come to the driver* (the driver's base). Errors: `destination_not_offered`, `invalid_meeting_point`, `no_route`, `destination_too_close` (< 1 km), `destination_too_far`, `meeting_point_fixed` (changing a destination ride's pickup).
 - Test cards: `4242 4242 4242 4242`, `4000 0025 0000 3155` (3-D Secure), `4000 0000 0000 0002` (declined).
 - Apple Pay works in test mode with merchant `merchant.org.joyridr`; live mode needs its own Apple Pay certificate in the live Stripe account.
 
 ### Background jobs
 
-`RideExpiryWorker` runs `RideService.ExpireStaleAsync` every minute: expires unpaid bookings and unanswered requests (releasing holds), sends driver reminders, cancels confirmed rides never started (full refund) and auto-completes started rides. `EmailDispatcher` sends queued emails.
+`RideExpiryWorker` runs `RideService.ExpireStaleAsync` every minute: expires unpaid bookings and unanswered requests (releasing holds), sends driver reminders, cancels confirmed rides never started (full refund) and auto-completes started rides. It then runs `PayoutService` (due transfers and payout-setup reminders). `EmailDispatcher` sends queued emails.
 
 ### Tests and CI
 
@@ -114,12 +133,12 @@ JSON is camelCase, enums are camelCase strings, dates are ISO 8601 (possibly wit
 dotnet test
 ```
 
-xUnit unit tests (`joyridr.Tests`) cover scheduling, geo and pricing. GitHub Actions (`.github/workflows/ci.yml`) builds, tests and builds the Docker image on pushes and PRs to `dev` and `main`.
+xUnit unit tests (`joyridr.Tests`) cover scheduling, geo, pricing (hourly, per km, commission split), route fallbacks, the Apple Maps JWT and payout status. GitHub Actions (`.github/workflows/ci.yml`) builds, tests and builds the Docker image on pushes and PRs to `dev` and `main`.
 
 ### Deployment (Railway Dev)
 
 - Railway project "joyridr-db", environment "dev" (EU West). Services: `Postgres` (private only) and the API, built from the root `Dockerfile`, deploying branch `dev` after CI passes ("Wait for CI").
-- Variables: `ASPNETCORE_ENVIRONMENT=Dev`, `ConnectionStrings__Default`, `Jwt__SigningKey`, `Database__DemoPassword`, `Stripe__*`, `Email__*`.
+- Variables: `ASPNETCORE_ENVIRONMENT=Dev`, `ConnectionStrings__Default`, `Jwt__SigningKey`, `Database__DemoPassword`, `Stripe__*` (incl. `Stripe__ConnectWebhookSecret`), `Email__*`, `AppleMaps__TeamId/KeyId/PrivateKey`.
 - Volume at `/app/wwwroot/uploads` for photos. Domain: https://joyridr-dev.up.railway.app.
 - Docker isn't installed on the Mac, so the Dockerfile is only checked by CI and Railway.
 
@@ -166,7 +185,7 @@ Strings live in `Localization/en.json` and `hr.json` (nested keys, `{{name}}` pl
 
 ## Renaming the app
 
-A rename (for example to "TORQ") is being considered on `feature/rename-torq`. Nothing has been renamed yet.
+The app will be renamed to "BrmBrm", on `feature/rename-brmbrm`. Nothing has been renamed yet.
 
 **Check first:** the name is free on the App Store (names are unique), the trademark is clear, a domain is available.
 

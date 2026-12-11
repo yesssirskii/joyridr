@@ -36,4 +36,4 @@ JOYRIDR is an iOS app where riders book time in a driver's sports car.
 - Domain: joyridr.org (website, legal pages, email sender).
 
 ## Naming
-- A rename to "TORQ" is being considered (branch `feature/rename-torq`, outline in `docs/technical.md`). Don't rename anything until the user decides.
+- The app will be renamed to "BrmBrm" (branch `feature/rename-brmbrm`, outline in `docs/technical.md`). Don't rename anything until the user says to start.
