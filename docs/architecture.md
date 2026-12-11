@@ -18,6 +18,7 @@ flowchart LR
     Resend["Resend<br/>email"]
     AppleMaps["Apple Maps<br/>(on device)"]
     MapsAPI["Apple Maps Server API"]
+    APNs["Apple Push<br/>Notification service"]
 
     App -- "HTTPS JSON + JWT" --> API
     App -- "PaymentSheet / Apple Pay" --> Stripe
@@ -29,11 +30,13 @@ flowchart LR
     Stripe -- "webhooks (payments, Connect)" --> API
     API -- "driving distance and time" --> MapsAPI
     API -- "password-reset codes" --> Resend
+    API -- "pushes (HTTP/2)" --> APNs
+    APNs -- "banners, badge" --> App
 ```
 
 - **One backend, one client.** The iOS app is the only client. Admin features live inside the app (admin role) and call `/api/admin/*`.
 - **Stateless API.** Every request carries a JWT access token. The only state outside Postgres is uploaded photos on a mounted volume.
-- **Polling, not sockets.** Notifications and chat are fetched by the app on a timer. Push notifications (APNs) are the planned way to make this instant.
+- **Push, then fetch.** Notifications and chat messages are pushed through APNs; the app then fetches the details over the API. There are no sockets, and the app still polls slowly as a fallback when pushes are off.
 
 ## Backend
 
@@ -97,7 +100,7 @@ Background work runs in `RideExpiryWorker` once a minute: unpaid bookings expire
 
 ### Notifications
 
-`NotificationService.Add` writes an inbox row in the same transaction as the change that caused it; `SendPushesAsync` runs after the save and hands each one to `IPushSender`. Today that is `LoggingPushSender`; the app polls the inbox.
+`NotificationService.Add` writes an inbox row in the same transaction as the change that caused it; `SendPushesAsync` runs after the save and hands each one to `IPushSender`. That is `ApnsPushSender` when an APNs key is configured (HTTP/2 to Apple, sandbox or production per device) and `LoggingPushSender` otherwise.
 
 ## iOS app
 
@@ -136,3 +139,4 @@ flowchart LR
 | iOS | "JOYRIDR Local" scheme | "JOYRIDR Dev" scheme, TestFlight |
 | Payments / email | Fake unless keys set | Stripe test mode (+ Connect), Resend |
 | Routing | Fake (straight line) unless an Apple Maps key is set | Apple Maps Server API once `AppleMaps__*` is set |
+| Push | Logged unless an APNs key is set (Xcode builds use the sandbox) | APNs once `Apns__*` is set (TestFlight builds use production) |

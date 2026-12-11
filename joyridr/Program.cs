@@ -37,6 +37,7 @@ builder.Services.Configure<EmailOptions>(config.GetSection(EmailOptions.SectionN
 builder.Services.Configure<StripeOptions>(config.GetSection(StripeOptions.SectionName));
 builder.Services.Configure<PayoutOptions>(config.GetSection(PayoutOptions.SectionName));
 builder.Services.Configure<AppleMapsOptions>(config.GetSection(AppleMapsOptions.SectionName));
+builder.Services.Configure<ApnsOptions>(config.GetSection(ApnsOptions.SectionName));
 var jwt = config.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwt.SigningKey) || jwt.SigningKey.Length < 32)
     throw new InvalidOperationException("Jwt:SigningKey must be set and at least 32 characters long.");
@@ -134,7 +135,16 @@ else
     builder.Services.AddSingleton<Stripe.IStripeClient>(new Stripe.StripeClient(stripeSecretKey));
     builder.Services.AddSingleton<IPaymentProvider, StripePaymentProvider>();
 }
-builder.Services.AddSingleton<IPushSender, LoggingPushSender>();
+// Real iPhone pushes once an APNs key is set; otherwise they're written to the log.
+if (config.GetSection(ApnsOptions.SectionName).Get<ApnsOptions>() is { IsConfigured: true })
+    builder.Services.AddHttpClient<IPushSender, ApnsPushSender>(http =>
+    {
+        http.Timeout = TimeSpan.FromSeconds(10);
+        http.DefaultRequestVersion = System.Net.HttpVersion.Version20;
+        http.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+    });
+else
+    builder.Services.AddSingleton<IPushSender, LoggingPushSender>();
 builder.Services.AddMemoryCache();
 // Real driving routes (destination ride prices) once an Apple Maps key is set; otherwise a straight-line estimate.
 if (config.GetSection(AppleMapsOptions.SectionName).Get<AppleMapsOptions>() is { IsConfigured: true })

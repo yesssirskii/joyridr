@@ -38,21 +38,33 @@ public class NotificationService(AppDbContext db, IPushSender pushSender, TimePr
             if (notification.RideId is not null) data["rideId"] = notification.RideId.Value.ToString();
             if (notification.CarId is not null) data["carId"] = notification.CarId.Value.ToString();
 
-            await PushAsync(notification.UserId, notification.Title, notification.Body, data, ct);
+            await PushAsync(notification.UserId, notification.Title, notification.Body, data, ct,
+                threadId: notification.RideId?.ToString());
         }
     }
 
     /// <summary>
     /// Sends a push to all of the user's devices without creating an inbox notification
-    /// (used for chat messages). Never throws: a failed push must not fail the request.
+    /// (used for chat messages). The app icon badge is set to the unread inbox count.
+    /// Never throws: a failed push must not fail the request.
     /// </summary>
-    public async Task PushAsync(Guid userId, string title, string body, IReadOnlyDictionary<string, string> data, CancellationToken ct)
+    public async Task PushAsync(Guid userId, string title, string body, IReadOnlyDictionary<string, string> data, CancellationToken ct,
+        string? threadId = null)
     {
         try
         {
-            var tokens = await db.DeviceTokens.Where(d => d.UserId == userId).Select(d => d.Token).ToListAsync(ct);
-            if (tokens.Count > 0)
-                await pushSender.SendAsync(tokens, title, body, data, ct);
+            var devices = await db.DeviceTokens.Where(d => d.UserId == userId)
+                .Select(d => new PushDevice(d.Token, d.Environment)).ToListAsync(ct);
+            if (devices.Count == 0)
+                return;
+
+            var unread = await db.Notifications.CountAsync(n => n.UserId == userId && n.ReadAt == null, ct);
+            var invalid = await pushSender.SendAsync(devices, new PushMessage(title, body, data, unread, threadId), ct);
+            if (invalid.Count > 0)
+            {
+                await db.DeviceTokens.Where(d => invalid.Contains(d.Token)).ExecuteDeleteAsync(ct);
+                logger.LogInformation("Removed {Count} device token(s) APNs no longer accepts", invalid.Count);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -97,21 +109,23 @@ public class NotificationService(AppDbContext db, IPushSender pushSender, TimePr
 
     // ---- devices ----
 
-    public async Task RegisterDeviceAsync(Guid userId, string token, CancellationToken ct)
+    public async Task RegisterDeviceAsync(Guid userId, string token, string environment, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
+        token = token.ToLowerInvariant();
         // A device token belongs to whoever logged in on that phone most recently.
         var device = await db.DeviceTokens.FirstOrDefaultAsync(d => d.Token == token, ct);
         if (device is null)
-            db.DeviceTokens.Add(new DeviceToken { UserId = userId, Token = token, LastSeenAt = now });
+            db.DeviceTokens.Add(new DeviceToken { UserId = userId, Token = token, Environment = environment, LastSeenAt = now });
         else
         {
             device.UserId = userId;
+            device.Environment = environment;
             device.LastSeenAt = now;
         }
         await db.SaveChangesAsync(ct);
     }
 
     public async Task UnregisterDeviceAsync(Guid userId, string token, CancellationToken ct) =>
-        await db.DeviceTokens.Where(d => d.Token == token && d.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.DeviceTokens.Where(d => d.Token == token.ToLowerInvariant() && d.UserId == userId).ExecuteDeleteAsync(ct);
 }

@@ -9,6 +9,17 @@ public class DeviceToken
 
     public string Token { get; set; } = null!;
     public string Platform { get; set; } = "ios";
+
+    /// <summary>"sandbox" for builds run from Xcode, "production" for TestFlight and the App Store. Picks the APNs host.</summary>
+    public string Environment { get; set; } = DeviceEnvironments.Production;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
+}
+
+public static class DeviceEnvironments
+{
+    public const string Sandbox = "sandbox";
+    public const string Production = "production";
+
+    public static bool IsValid(string? value) => value is Sandbox or Production;
 }

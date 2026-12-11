@@ -1,4 +1,5 @@
 using Joyridr.DTOs;
+using Joyridr.Models;
 using Joyridr.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -14,7 +15,7 @@ public class DevicesController(NotificationService notifications) : ApiControlle
     [HttpPost]
     public async Task<IActionResult> Register(RegisterDeviceRequest request, CancellationToken ct)
     {
-        await notifications.RegisterDeviceAsync(CurrentUserId, request.Token, ct);
+        await notifications.RegisterDeviceAsync(CurrentUserId, request.Token, request.Environment ?? DeviceEnvironments.Production, ct);
         return NoContent();
     }
 
